@@ -12,7 +12,6 @@ from .llm_client import LMStudioClient
 from .verification import verify_scene, build_reasoning_for_recheck
 from .rules import (
     build_violations_message,
-    check_name_content,
     infer_world,
     normalize_world,
     nudity_input_hint,
@@ -30,6 +29,7 @@ from .layer_repair import (
 from .slot_dedup import (
     EXPOSURE_RECENT_WINDOW,
     exposure_area_from_positive,
+    exposure_areas_from_positive,
     exposure_method_from_positive,
     outfit_from_positive,
 )
@@ -101,7 +101,7 @@ def _drop_marker_leaks(text: str) -> str:
     for segment in (s.strip() for s in text.split(",")):
         if not segment:
             continue
-        if re.fullmatch(r"\d{3,4}_[a-z0-9_]+", segment):
+        if re.fullmatch(r"\d{3,}_[a-z0-9_]+", segment):
             continue
         if segment.count(" / ") >= 2:
             continue
@@ -229,11 +229,11 @@ def _resolve_name(
     if theme is None:
         if raw_name:
             if check_name_pattern(raw_name):
-                theme = re.sub(r"^\d{3,4}_", "", raw_name)
+                theme = re.sub(r"^\d+_", "", raw_name)
             else:
                 theme = normalize_name(raw_name)
         elif scene.name:
-            theme = re.sub(r"^\d{3,4}_", "", normalize_name(scene.name))
+            theme = re.sub(r"^\d+_", "", normalize_name(scene.name))
         if not theme:
             theme = "scene"
     theme = normalize_name(theme)
@@ -390,11 +390,6 @@ async def process_scene(
         used_outfits=used_outfits,
     )
     positive = ensure_role_in_positive(positive, parsed.role)
-    evidence = " ".join(
-        part
-        for part in (parsed.role, parsed.world, parsed.place, parsed.action)
-        if part
-    )
     # NAME and ROLE are authoritative. Keep the input name exactly when it is
     # already canonical; do not derive the name from clothing or positive.
     from .rules import check_name_pattern
@@ -442,6 +437,16 @@ async def process_scene(
             ),
         }
     )
+
+
+def _exposure_areas_of(positive: str) -> list[str]:
+    """Every intimate area named in a scene (for the converter repeat ledger)."""
+    areas = exposure_areas_from_positive(positive)
+    if not areas:
+        area = exposure_area_from_positive(positive)
+        if area and area != "multiple":
+            areas = {area}
+    return sorted(areas)
 
 
 def _filter_reask_violations(
@@ -510,6 +515,7 @@ async def process_scenes(
     # ever passed an override, so the dead parameter is gone.
     outfits_used: list[str] = []
     exposure_areas_used: list[str] = []
+    exposure_scene_areas: list[set[str]] = []
     exposure_methods_used: list[str] = []
     existing_records = read_output(get_output_path(output_name), strict=False)
     used_names = {
@@ -517,22 +523,28 @@ async def process_scenes(
         for record in existing_records
         if isinstance(record, dict) and record.get("name")
     }
-    if not outfits_used:
-        # Resume/continue must know the outfits already committed to this
-        # output file; otherwise the first new scene can repeat the last outfit.
-        for record in existing_records:
-            if not isinstance(record, dict):
-                continue
-            prompt = record.get("prompt") or record.get("positive") or ""
-            outfit = outfit_from_positive(prompt)
-            if outfit:
-                outfits_used.append(outfit)
-            area = exposure_area_from_positive(prompt)
-            if area:
-                exposure_areas_used.append(area)
-            method = exposure_method_from_positive(prompt)
-            if method:
-                exposure_methods_used.append(method)
+
+    def _recent_areas() -> set[str]:
+        if not exposure_scene_areas:
+            return set()
+        return set().union(*exposure_scene_areas[-EXPOSURE_RECENT_WINDOW:])
+
+    # Resume/continue must know the outfits already committed to this output
+    # file; otherwise the first new scene can repeat the last outfit.
+    for record in existing_records:
+        if not isinstance(record, dict):
+            continue
+        prompt = record.get("prompt") or record.get("positive") or ""
+        outfit = outfit_from_positive(prompt)
+        if outfit:
+            outfits_used.append(outfit)
+        areas = _exposure_areas_of(prompt)
+        if areas:
+            exposure_scene_areas.append(set(areas))
+        exposure_areas_used.extend(areas)
+        method = exposure_method_from_positive(prompt)
+        if method:
+            exposure_methods_used.append(method)
 
     if resume_index > 0:
         logger.info(f"Resuming from scene {resume_index}")
@@ -662,8 +674,8 @@ async def process_scenes(
                 used_exposure_areas=exposure_areas_used[-EXPOSURE_RECENT_WINDOW:],
                 used_exposure_methods=exposure_methods_used[-EXPOSURE_RECENT_WINDOW:],
             )
-            result.negative = ensure_negative_specificity(result.negative, result.positive)
             result.negative = remove_negative_contradictions(result.negative, result.positive)
+            result.negative = ensure_negative_specificity(result.negative, result.positive)
             result.name = _unique_scene_name(
                 scene,
                 result.name,
@@ -690,6 +702,7 @@ async def process_scenes(
                 world=(result._source or {}).get("world", "") if isinstance(result._source, dict) else "",
                 require_role=True,
                 require_world=True,
+                used_exposure_areas=_recent_areas(),
             )
             verify_result = _filter_reask_violations(
                 verify_result,
@@ -730,10 +743,10 @@ async def process_scenes(
                     used_exposure_areas=exposure_areas_used[-EXPOSURE_RECENT_WINDOW:],
                     used_exposure_methods=exposure_methods_used[-EXPOSURE_RECENT_WINDOW:],
                 )
-                refined.negative = ensure_negative_specificity(
+                refined.negative = remove_negative_contradictions(
                     refined.negative, refined.positive
                 )
-                refined.negative = remove_negative_contradictions(
+                refined.negative = ensure_negative_specificity(
                     refined.negative, refined.positive
                 )
                 refined.name = _unique_scene_name(
@@ -761,6 +774,14 @@ async def process_scenes(
                     world=(result._source or {}).get("world", "") if isinstance(result._source, dict) else "",
                     require_role=True,
                     require_world=True,
+                    used_exposure_areas=_recent_areas(),
+                )
+                candidate_verify = _filter_reask_violations(
+                    candidate_verify,
+                    reask_environment,
+                    reask_light,
+                    reask_exposure_area,
+                    reask_outfit,
                 )
                 current_key = (
                     len(verify_result.violations),
@@ -804,6 +825,7 @@ async def process_scenes(
                         world=(result._source or {}).get("world", "") if isinstance(result._source, dict) else "",
                         require_role=True,
                         require_world=True,
+                        used_exposure_areas=_recent_areas(),
                     )
                     verify_result = _filter_reask_violations(
                         verify_result,
@@ -839,6 +861,7 @@ async def process_scenes(
                 world=(result._source or {}).get("world", "") if isinstance(result._source, dict) else "",
                 require_role=True,
                 require_world=True,
+                used_exposure_areas=_recent_areas(),
             )
             verify_result = _filter_reask_violations(
                 verify_result,
@@ -860,9 +883,10 @@ async def process_scenes(
             outfit = outfit_from_positive(result.positive)
             if outfit:
                 outfits_used.append(outfit)
-            area = exposure_area_from_positive(result.positive)
-            if area:
-                exposure_areas_used.append(area)
+            areas = _exposure_areas_of(result.positive)
+            if areas:
+                exposure_scene_areas.append(set(areas))
+            exposure_areas_used.extend(areas)
             method = exposure_method_from_positive(result.positive)
             if method:
                 exposure_methods_used.append(method)
@@ -914,7 +938,7 @@ def build_reask_user_message(
         )
 
     parts.append(f"ORIGINAL INPUT SCENE:\n{input_json}")
-    parts.append("Reply again using the three labels from the instructions.")
+    parts.append("Reply again using the seven labels from the instructions.")
 
     return "\n\n".join(parts)
 
@@ -932,8 +956,7 @@ async def refine_scene(
     previous_negative: str = "",
     index: int = 0,
 ) -> OutputScene:
-    from .preprocessing import sanitize_negative, force_placeholder_start, sanitize_positive
-    from .rules import check_name_pattern
+    from .preprocessing import sanitize_negative
 
     input_data = scene.model_dump()
 

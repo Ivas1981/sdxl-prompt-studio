@@ -59,9 +59,11 @@
     "looking\\s*toward\\s*viewer",
     "direct\\s*eye\\s*contact",
     "gaze\\s*direct",
-    "gaze\\s*(?:fixed\\s*)?(?:on|at)\\s*(?:the\\s*)?(?:camera|viewer)"
+    "gaze\\s*(?:fixed\\s*)?(?:on|at)\\s*(?:the\\s*)?(?:camera|viewer)",
+    "смотрит\\s+(?:прямо\\s+)?в\\s+(?:камеру|зрител)",
+    "взгляд\\s+(?:прямо\\s+)?в\\s+(?:камеру|зрител)"
   ],
-  "name_pattern": "^\\d{3,4}_[a-z0-9_]+$",
+  "name_pattern": "^\\d{3,}_[a-z0-9_]+$",
   "layer_check_mode": "soft",
   "max_reask_attempts": 2
 }

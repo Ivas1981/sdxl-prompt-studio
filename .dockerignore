@@ -1,0 +1,16 @@
+.git
+.gitignore
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+outputs
+logs
+config.json
+Test
+Docs
+docs
+spec
+.kilo
+audit*.md
+fix_plan*.md

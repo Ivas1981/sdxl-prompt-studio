@@ -8,6 +8,9 @@
 pip install -r requirements.txt
 ```
 
+На Windows можно запустить `run.bat`: он создаст `.venv`, установит зависимости и
+запустит Streamlit.
+
 `config.json` — локальный файл с URL/ключом LM Studio и выбранной моделью; он исключён
 из git. Шаблон лежит в `config.example.json`. URL/ключ/модель можно переопределить
 переменными окружения `LMSTUDIO_URL`, `LMSTUDIO_API_KEY`, `LMSTUDIO_MODEL`,
@@ -53,58 +56,75 @@ python main.py -g --count 10                          # генератор сц�
   «Генератор» покажет, сколько сцен уже в файле, и предложит включить «Продолжить».
 - **Кнопка «Стоп» в чате работает** — стрим идёт в фоновом потоке, фрагмент обновляет
   текст раз в секунду; отправка нового сообщения во время генерации блокируется.
+- **Один пользователь (single-user)** — глобальные `_JOB`/`_PENDING`/`_CHAT_JOB` и состояние
+  генератора общие на процесс; одновременно может идти только один LLM-прогон (busy-гейт
+  `converter/activity.py`). При смене файла в редакторе pending-диффы и активная
+  переобработка сбрасываются; полная session-изоляция — отдельный этап.
 
 ## Архитектура
 
 ```
-Converter/
-├── app.py                  # Streamlit UI (вкладки: Конвертер / Генератор сцен / Чат / Редактор / Правила / Настройки)
+sdxl-prompt-studio/
+├── app.py                  # Streamlit UI (разделы: Конвертер / Генератор сцен / Чат / Редактор / Правила / Настройки)
 ├── main.py                 # CLI: конвертер + --generate
-├── ui_editor.py             # Вкладка «Редактор» (таблица/Raw, reprocess, экспорт)
-├── ui_generator.py          # Вкладка «Генератор»
-├── ui_chat.py               # Вкладка «Чат» (streaming)
-├── config_manager.py        # config.json
-├── presets.json             # Пресеты моделей
-├── profiles.json            # Профили стилей
+├── ui_components.py        # Тема и общие UI-компоненты
+├── ui_editor.py            # Вкладка «Редактор» (таблица/Raw, reprocess, экспорт)
+├── ui_generator.py         # Вкладка «Генератор»
+├── ui_chat.py              # Вкладка «Чат» (streaming)
+├── config_manager.py       # config.json
+├── presets.json            # Пресеты моделей
+├── profiles.json           # Профили стилей
+├── assets/theme.css        # CSS темы
+├── tools/                  # eval_prompt.py, eval_compare.py
 ├── config/
-│   ├── rules.json           # Запрещённые слова, абстракции, лимиты длины
-│   └── prompts/             # Системные промпты: base_system.txt, generator.txt
+│   ├── rules.json          # Запрещённые слова, абстракции, лимиты длины
+│   ├── prompt_tweaks.json  # Флаги экспериментов над промптом
+│   └── prompts/            # base_system.txt, generator.txt + defaults/
 ├── converter/
-│   ├── schema.py            # Pydantic модели
-│   ├── rules.py             # Жёсткие правила + проверки (единый источник лимитов)
-│   ├── preprocessing.py     # Плейсхолдеры, LoRA, веса, санитизация, лимиты
-│   ├── loaders.py           # Загрузка JSON/TXT
-│   ├── response_parser.py   # Маркерный разбор ответа NAME/ROLE/WORLD/ACTION/PLACE/POSITIVE/NEGATIVE
-│   ├── llm_client.py        # LM Studio API
-│   ├── preset_manager.py    # Выбор пресетов
-│   ├── profiles.py          # Сборка промптов (base + overlay + comment)
-│   ├── verification.py      # Верификация
-│   ├── slot_dedup.py        # Дедуп сцен генератора
-│   ├── generator_runner.py  # Генератор сцен (слоты, дедуп, превью)
-│   ├── editor_logic.py      # Логика редактора (проверки, фиксы, экспорт)
-│   ├── writer.py            # Атомарная запись, progress по output, collisions
-│   └── pipeline.py          # Оркестрация: process_scenes / refine_scene
-├── outputs/                 # Результаты (+ .progress.json для resume)
-├── logs/                    # logs/app.log (ротация 7 дней)
-└── tests/                   # Тесты
+│   ├── schema.py           # Pydantic модели
+│   ├── rules.py            # Жёсткие правила + проверки (единый источник лимитов)
+│   ├── preprocessing.py    # Плейсхолдеры, LoRA, веса, санитизация, лимиты
+│   ├── layer_repair.py     # Детерминированный ремонт слоёв, negative, WORLD
+│   ├── loaders.py          # Загрузка JSON/TXT (UTF-8 BOM / cp1251)
+│   ├── response_parser.py  # Маркерный разбор ответа NAME/ROLE/WORLD/ACTION/PLACE/POSITIVE/NEGATIVE
+│   ├── llm_client.py       # LM Studio API
+│   ├── preset_manager.py   # Выбор пресетов
+│   ├── profiles.py         # Сборка промптов (base + overlay + comment)
+│   ├── prompt_tweaks.py    # Чтение флагов prompt_tweaks.json
+│   ├── activity.py         # Busy-гейт между вкладками и защита активной модели
+│   ├── verification.py     # Верификация
+│   ├── slot_dedup.py       # Дедуп сцен генератора
+│   ├── generator_runner.py # Генератор сцен (слоты, дедуп, превью)
+│   ├── editor_logic.py     # Логика редактора (проверки, фиксы, экспорт)
+│   ├── writer.py           # Атомарная запись, progress по output, collisions
+│   └── pipeline.py         # Оркестрация: process_scenes / refine_scene
+├── outputs/                # Результаты (+ .progress.json для resume)
+├── logs/                   # logs/app.log (ротация 7 дней)
+└── tests/                  # Тесты (разбиты по модулям)
 ```
 
 ## Пресеты моделей
 
 | Пресет | Модели | Temp | Top P | Structured |
 |--------|--------|------|-------|------------|
-| Qwen Instruct | qwen2.5/3/3.5 Instruct 7B+ | 0.5 | 0.8 | ✅ |
-| Qwen VL | qwen2.5-vl, qwen3-vl | 0.5 | 0.8 | ✅ |
-| Qwen Small | qwen3/3.5 4B, ling-3.0-tiny | 0.4 | 0.8 | ❌ |
+| Qwen Instruct | qwen2.5/3.x/3.5/3.8 Instruct 7B+ | 0.5 | 0.8 | ✅ |
+| Qwen VL | qwen2.5-vl, qwen3-vl, qwen3.5-vl | 0.5 | 0.8 | ✅ |
+| Qwen Small | qwen2.5/qwen3/3.5 4B, ling-3.0-tiny | 0.4 | 0.8 | ❌ |
 | Gemma Dense | gemma-3/4 12B Instruct | 0.6 | 0.95 | ✅ |
 | Gemma Small | gemma-3 4B Instruct | 0.6 | 0.95 | ✅ |
 | Gemma Thinking | gemma-3/4 12B Thinking | 0.6 | 0.95 | ✅ |
+| Mistral NeMo | Mistral NeMo 12B Instruct | 0.7 | 0.9 | ❌ |
 | Ministral Instruct | ministral-3 8B/14B Instruct | 0.2 | 1.0 | ✅ |
 | Ministral 8B Reasoning | ministral-3 8B Reasoning | 0.5 | 0.95 | ✅ |
 | Ministral 14B Reasoning | ministral-3 14B Reasoning | 0.7 | 0.95 | ✅ |
 | Llama VL | llama, joycaption | 0.5 | 0.9 | ❌ |
 | Hybrid MoE | hy-mt2-30b (translation) | 0.5 | 1.0 | ✅ |
 | Generic | fallback | 0.5 | 0.9 | ✅ |
+
+Порядок пресетов в `presets.json` значим: побеждает первый подходящий пресет с достаточным
+`min_params_b` (reasoning/thinking-варианты идут раньше базовых, `generic` — последний).
+Неизвестный размер модели (`0.0` из `_parse_params_b`) размерным фильтром не отсекается;
+известный размер ниже порога — отсекается.
 
 Вкладка «Настройки»: при выборе модели в комбобоксе автоматически выбирается её
 рекомендуемый пресет (`preset_selector` переставляется заново), а при смене пресета —
@@ -132,8 +152,9 @@ structured output — он надёжнее работает на моделях
    названного в той же фразе, что и смещение одежды. Пример: `strap slipped off one shoulder
    while reaching upward`. Полная одежда в NSFW — отклонение.
 5. Одежда не повторяется между сценами: повтор наряда из `OUTFITS ALREADY USED` — отклонение.
-   Наряд распознаётся только если первый слой после `{prompt}, ` действительно описывает одежду
-   (словарь `GARMENT_WORDS` в `converter/slot_dedup.py`): сцена, которая начинается со взгляда
+   Наряд ищется в первых пяти сегментах после `{prompt}, ` (gaze-сегменты пропускаются) и
+   распознаётся только если сегмент действительно описывает одежду (словарь `GARMENT_WORDS`
+   в `converter/slot_dedup.py`): сцена, которая начинается со взгляда
    (`direct eye contact with viewer, ...`), наряда не объявляет и ложно дубликоваться не может.
 6. Negative — не копия базового списка: минимум 2–4 тега, противоположных именно этой сцене
 7. Имена: `NNNN_theme_location_action`, латиница, нижний регистр. Имя входа повторяется
@@ -147,20 +168,23 @@ structured output — он надёжнее работает на моделях
    всех сегментов до первого маркера второстепенной зоны («on background», «behind»,
    «in the distance»; `SECONDARY_ZONE_RE`). Всё после маркера — второстепенные персонажи,
    их внешность допустима: «a blonde with a rifle standing on background» сохраняется.
-   «man in torn clothing» в слоте субъекта превращается в «in torn clothing»
+   «man in torn clothing» в слоте субъекта превращается в «in torn clothing».
+   Если appearance-слово определяет объект или одежду, а не субъекта, оно сохраняется:
+   «old wooden door», «short skirt», «tall windows», «thin straps» не портятся.
 
 ## Эксперименты с промптом генератора
 
 Все изменения промпта и сэмплинга вынесены во флаги `config/prompt_tweaks.json`
-(читаются в рантайме, откат = вернуть значение по умолчанию, см.
-`converter/prompt_tweaks.py`):
+(читаются в рантайме; значения по умолчанию в `converter/prompt_tweaks.py` совпадают
+с поставленным файлом: `overlay_position=start`, `profile_contract_line=true`, поэтому
+удаление файла или `reset()` сохраняют текущее поведение):
 
 | Флаг | Значения | Что делает |
 |---|---|---|
 | `temperature` | `null` / число / `"preset"` | Перекрывает температуру UI: `null` — как просит пользователь, число — всегда такая, `"preset"` — из пресета модели |
 | `repeat_penalty` | `null` / число | Перекрывает repeat_penalty пресета |
-| `overlay_position` | `end` / `start` | Где ставить оверлей профиля: после всех правил (как было) или перед ними |
-| `profile_contract_line` | `bool` | Одна строка `PROFILE=nsfw \| MUST HAVE: ... \| layers in order: ...` в начало промпта |
+| `overlay_position` | `start` / `end` | Где ставить оверлей профиля: перед правилами (по умолчанию) или после всех правил |
+| `profile_contract_line` | `bool` | Одна строка `PROFILE=nsfw \| MUST HAVE: ... \| layers in order: ...` в начало промпта (по умолчанию включена) |
 | `layer_template` | `bool` | Шаблон-заполнилка восьми слоёв вместо прозы |
 | `self_check_line` | `bool` | Просит модель выдать `CHECK: clothing=1 ... style=1` |
 | `static_dynamic_split` | `bool` | Контекст прогона (`ALREADY USED`, `OUTFITS`, `LOCATIONS`) переносится из system в user-сообщение |
@@ -230,14 +254,18 @@ breasts / buttocks / pubic / vagina / multiple, а не «только груд�
   `NAME` модели. Positive переписывается под ROLE/WORLD; исходное имя хранится в
   `_source.original_name`.
 - Environment и light стали обязательными слоями с блокирующими проверками
-  `missing_environment` / `missing_light`; их больше нельзя сокращать первыми.
+  `missing_environment` / `missing_light`. При обрезке длины `_trim_description` сохраняет
+  environment, light, gaze, shot, spatial и style, а сокращает декоративные детали.
 - Лимит positive поднят до 300–600 символов. Целевая зона — 420–520; качество, а не длина,
   остаётся критерием.
 - Negative сокращён до 8 базовых тегов + scene-specific; лимиты 8–20.
 - Добавлены `positive_structure`-блоки: layered / booru_tags / hybrid; color/mood/camera angle
   остаются опциональными по профилю.
-- Добавлен WORLD (`fantasy`/`cyberpunk`/`modern`/`historical`/...). Если input смешивает
-  миры, ROLE/NAME сохраняются, а clothing/location/light переписываются в мир роли.
+- Добавлен WORLD (`fantasy`/`cyberpunk`/`modern`/`historical`/`post-apocalyptic`/...).
+  Если input смешивает миры с сильной лексикой чужого мира, ROLE/NAME сохраняются, а
+  clothing/location/light переписываются шаблоном нужного мира (шаблоны есть для всех
+  пяти миров). Одиночное неоднозначное слово (например, `neon` в modern-сцене) конфликтом
+  не считается.
 - ETA теперь считается по последним 10 сценам (median), отдельно учитываются загрузка модели,
   текущая сцена и skipped/re-ask; конвертер больше не использует только статическую оценку.
 - `layer_repair` больше не вставляет фиксированную фразу обнажения: зоны/методы выбираются
@@ -296,7 +324,8 @@ python tools/eval_compare.py                                # свести вс�
 | Параметр | Значение | Настройка |
 |---|---|---|
 | Длина описания positive (без `{prompt}, `) | 300–600 символов (`rules.json`); встроенный откат при удалении файла — 180–300 | `config/rules.json` → `positive_min_chars` / `positive_max_chars` |
-| Количество тегов negative | 8–20 (`rules.json`); встроенный откат — 10–20 | `config/rules.json` → `negative_min_tags` / `negative_max_tags` |
+| Количество тегов negative | 8–20 (`rules.json`, 8 базовых тегов); встроенный откат — 10–20 и 11 базовых тегов | `config/rules.json` → `negative_min_tags` / `negative_max_tags` |
+| Повторные запросы (re-ask) | `max_reask_attempts`: в поставленном `rules.json` — 2; встроенный откат — 1 | «Правила → Повторный запрос» / `config/rules.json` |
 
 ### Слои positive
 
@@ -312,14 +341,18 @@ Positive начинается с `{prompt}, `, затем обязательна
 | 5 | `[concrete light sources and direction]` |
 | 6 | `[gaze direction and eye contact]` — без него промпт невалиден |
 | 7 | `[spatial relationship]` — где субъект относительно объектов |
-| 8 | `[shot type and lens]` + `[visual style]` |
+| 8 | `[shot type and lens]` + `[visual style]` (style по профилю: у `anime_booru` — `anime`, не `photorealistic`) |
 
 Слои `[hair and makeup]`, `[composition]` и `[colour palette]` убраны: внешность даёт
 placeholder `{prompt}`, палитра выводится из описания света.
 
-Слои 4, 6 и 8 проверяются автоматически (`missing_spatial_layer`, `missing_shot_layer`,
-`missing_style_layer`) в `converter/rules.py`, но с оговоркой по режиму
-`config/rules.json` → `layer_check_mode`:
+Проверки слоёв в `converter/rules.py`:
+
+- слой 4 (environment) — blocking `missing_environment`;
+- слой 5 (light) — blocking `missing_light`;
+- слой 6 (gaze) — blocking `no_eye_contact`;
+- слой 7 (spatial) и слой 8 (shot/style) — `missing_spatial_layer`, `missing_shot_layer`,
+  `missing_style_layer`, с оговоркой по режиму `config/rules.json` → `layer_check_mode`:
 
 | Режим | Поведение |
 |---|---|
@@ -336,7 +369,14 @@ lens-жаргон (`sdxl_base`, `anime_booru`), должны содержать 
 Санитизация positive обрезает слишком длинное описание на границе слоя (запятая/пробел);
 префикс `{prompt}, ` не считается. Санитизация negative убирает запрещённые слова (включая
 фразы вида `black hair` и форм вида `1girl`), абстракции и quality-filler, а если после
-чистки тегов меньше минимума — добивает базовый список качества до 10 тегов.
+чистки тегов меньше минимума — добивает базовый список качества до `negative_min_tags`
+(8 тегов в поставленном `rules.json`; 10 — во встроенном откате). При обрезке до
+`negative_max_tags` сохраняются scene-specific теги, а не только базовые.
+
+Если ответ LLM пустой или вырожденный, синтетическая сцена не фабрикуется: `repair_positive_layers`
+возвращает пустую строку, `finalize_scene` — `("", "")`. Слишком короткий разобранный positive
+(меньше 3 слов) по-прежнему заменяется очищенным входным промптом; полностью пустой ответ
+LLM даёт пустой результат с нарушениями, а не выдуманные слои.
 
 Лимиты можно менять в UI: **Настройки → Лимиты проверки**. Смена применяется после кнопки
 «Перечитать» или перезапуска приложения.
@@ -353,6 +393,55 @@ lens-жаргон (`sdxl_base`, `anime_booru`), должны содержать 
 pytest tests/
 ```
 
+## Производительность, хранение и интеграции
+
+- **JSONL-журнал вывода**: `append_scene_to_output` пишет новую сцену строкой в
+  `outputs/<name>.json.journal.jsonl`, а базовый JSON компактится при создании и каждые
+  20 строк. Читатели (`read_output`, редактор, `tools/eval_prompt.py`) объединяют базу и
+  журнал; оборванная последняя строка журнала игнорируется. `write_output`/`reset_output`
+  удаляют журнал.
+- **Sidecar-метаданные**: `outputs/<name>.json.meta.json` хранит `schema_version`, `_source`
+  и `failed_checks` сцен, чтобы метрики переживали перезапуск; `SlotLedger` пишет
+  `schema_version` в `<name>.slots.json`.
+- **Кэши и event loop**: `LMStudioClient` держит один `httpx.Client`, кэширует native
+  `/api/v1/models` на 2 с (инвалидация при load/unload) и переиспользует HTTP-соединения;
+  `converter/async_runner.py` переиспользует event loop на поток (генератор, редактор).
+- **Инкрементальная проверка редактора**: кэш по `(name, positive, negative, версия rules)`
+  перепроверяет только изменённую сцену; `clear_check_cache()` сбрасывает оба уровня.
+- **Детерминированный дедуп**: `converter/semantic_dedup.py` — hashed-эмбеддинги
+  (word/bigram/char-триграммы, cosine), гибрид с прежним `difflib`; не требует моделей.
+- **CLIP-токены**: `converter/clip_tokens.py` — приблизительный подсчёт токенов и разбиение
+  на 75-токенные чанки SDXL; счётчик показывается в редакторе.
+- **Экспорт редактора**: JSON, TXT с именами сцен, CSV (`name,positive,negative`) и
+  positive-only TXT; все файлы пишутся атомарно. Есть Dry-run выбранных сцен без LLM и
+  кнопка остановки переобработки; undo сохраняется после Save.
+- **Forge/A1111 и ComfyUI**: `converter/image_backends.py` (`/sdapi/v1/txt2img` и
+  `/prompt` + `/history` + `/view`) с подстановкой `{prompt}`; кнопка в редакторе —
+  «🎨 Сгенерировать изображение». Для ComfyUI нужен workflow в API-формате с `{{PROMPT}}`
+  (и опционально `{{NEGATIVE}}`, `{{SEED}}`).
+- **LoRA-реестр**: `converter/lora_registry.py` — JSON-библиотека LoRA/trigger-words
+  (`config/lora_registry.json`, `add_lora`/`remove_lora`/`apply_triggers`); опционально
+  возвращает триггеры в положительный промпт.
+- **Subject-пресеты**: `converter/subject_presets.py` — версионируемая библиотека
+  (`config/subject_presets.json`, `schema_version`, `revision`, история последних версий);
+  используется в панели генерации изображения.
+- **История промптов**: `converter/prompt_history.py` сохраняет снимки системных промптов
+  при сохранении в «Правилах» (`outputs/prompt_history.json`, до 50 записей, повторы
+  подряд пропускаются).
+- **i18n**: русские директивы взгляда (`смотрит в камеру`, `взгляд в камеру`) входят в
+  паттерны eye-contact; русские маркеры темы (`всегда в`, `только в`, …) включают
+  theme override.
+- **Low-VRAM**: при `Context Length > 4096` «Настройки» показывают предупреждение о
+  11 ГБ VRAM.
+- **Eval-матрица**: `python tools/eval_matrix.py --models m1,m2 --temperatures 0.2,0.5
+  --layer-modes soft,retry_once --tag matrix` (и `--dry-list` для списка прогонов);
+  `tools/eval_prompt.py --models ... --temperatures ...` запускает ту же матрицу
+  подпроцессами.
+- **Headless REST**: `python -m converter.rest_api --port 8099` — `GET /health` и
+  `POST /validate` (детерминированный валидатор сцен без LLM).
+- **Docker**: `Dockerfile` (`python:3.12-slim`, Streamlit на 8501). LM Studio на хосте
+  доступен как `http://host.docker.internal:1234`.
+
 ## Логирование
 
 - INFO: старт прогона (`Generator start: profile=..., comment=...`), события воркера
@@ -360,8 +449,11 @@ pytest tests/
 - ERROR: критические ошибки
 
 Содержимое сгенерированных positive/negative в логи не пишется — только `name`, статусы,
-счётчики и нарушения. Файловый sink (`logs/app.log`, ротация 7 дней) ставит только
+счётчики и типы нарушений. Детали вроде `Outfit '…' repeats` (фрагменты наряда) в лог не
+попадают. Файловый sink (`logs/app.log`, ротация 7 дней) ставит только
 Streamlit-приложение (`app.py`); CLI (`main.py`) пишет только в stderr.
+В тестах файловый sink отключается переменной `SDXL_DISABLE_FILE_LOG=1` (её выставляет
+`tests/conftest.py`).
 
 ## Лицензия
 

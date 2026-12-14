@@ -57,6 +57,69 @@ SUBJECT_APPEARANCE_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Nouns/properties the subject owns: an appearance word next to one of these
+# describes the person ("old woman", "short hair", "slim figure").
+_SUBJECT_FEATURE_NOUNS = {
+    "hair", "hairstyle", "figure", "body", "build", "frame", "complexion",
+    "skin", "face", "features", "eyes", "eyebrows", "lips", "physique",
+    "silhouette", "looks", "appearance", "age",
+}
+
+# Object nouns that an appearance word can legitimately modify in a scene
+# ("old wooden door", "short skirt", "tall windows", "thin straps").
+_OBJECT_NOUNS = {
+    "door", "doors", "window", "windows", "wall", "walls", "table", "tables",
+    "chair", "chairs", "floor", "floors", "ceiling", "roof", "shelf", "shelves",
+    "cabinet", "cabinets", "curtain", "curtains", "mirror", "mirrors", "fence",
+    "gate", "brick", "bricks", "stone", "stones", "wood", "wooden", "metal",
+    "iron", "glass", "leather", "fabric", "cloth", "drape", "drapes", "bed",
+    "sofa", "desk", "counter", "building", "buildings", "tower", "towers",
+    "bridge", "tree", "trees", "branch", "branches", "street", "road", "alley",
+    "staircase", "stairs", "pillar", "pillars", "column", "columns", "railing",
+    "railings", "lamp", "lamps", "frame", "frames", "skirt", "skirts", "dress",
+    "dresses", "shirt", "shirts", "blouse", "blouses", "strap", "straps",
+    "sleeve", "sleeves", "hem", "collar", "jacket", "jackets", "coat", "coats",
+    "pants", "trousers", "shorts", "boots", "shoes", "heels", "stockings",
+    "gloves", "hat", "cap", "veil", "ribbon", "ribbons", "lace", "denim",
+}
+
+
+def strip_subject_appearance(text: str) -> tuple[str, int]:
+    """Remove subject-look words without eating object descriptions.
+
+    `old wooden door`, `short skirt`, `tall windows` and `thin straps` keep
+    their words: when the appearance word is followed by an object/clothing
+    noun it modifies the object, not the placeholder subject.
+    """
+    tokens = [(m.group(0), m.start(), m.end()) for m in re.finditer(r"[A-Za-z]+", text or "")]
+    if not tokens:
+        return text, 0
+    removals: list[tuple[int, int]] = []
+    for match in SUBJECT_APPEARANCE_RE.finditer(text or ""):
+        start, end = match.span()
+        idx = next((i for i, (_, s, e) in enumerate(tokens) if s >= start), None)
+        if idx is None:
+            continue
+        matched_words = [w.lower() for w in re.findall(r"[A-Za-z]+", match.group(0))]
+        if any(w in _SUBJECT_FEATURE_NOUNS or w in SUBJECT_IDENTITY_WORDS for w in matched_words):
+            removals.append((start, end))
+            continue
+        next_words = [tokens[j][0].lower() for j in range(idx + 1, min(idx + 3, len(tokens)))]
+        prev_word = tokens[idx - 1][0].lower() if idx > 0 else ""
+        if any(w in _SUBJECT_FEATURE_NOUNS or w in SUBJECT_IDENTITY_WORDS for w in next_words):
+            removals.append((start, end))
+            continue
+        if any(w in _OBJECT_NOUNS for w in next_words) or prev_word in _OBJECT_NOUNS:
+            continue
+        removals.append((start, end))
+
+    if not removals:
+        return text, 0
+    result = text
+    for start, end in reversed(removals):
+        result = result[:start] + " " + result[end:]
+    return re.sub(r"\s+", " ", result).strip(), len(removals)
+
 # A segment carrying one of these starts the secondary-character zone: it
 # explicitly places someone/something away from the subject.
 SECONDARY_ZONE_RE = re.compile(
@@ -114,9 +177,12 @@ DEFAULT_EYE_CONTACT_PATTERNS = [
     r"direct\s*eye\s*contact",
     r"gaze\s*direct",
     r"gaze\s*(?:fixed\s*)?(?:on|at)\s*(?:the\s*)?(?:camera|viewer)",
+    # Russian directives (RU prompts are first-class inputs).
+    r"смотрит\s+(?:прямо\s+)?в\s+(?:камеру|зрител)",
+    r"взгляд\s+(?:прямо\s+)?в\s+(?:камеру|зрител)",
 ]
 
-DEFAULT_NAME_PATTERN = r"^\d{3,4}_[a-z0-9_]+$"
+DEFAULT_NAME_PATTERN = r"^\d{3,}_[a-z0-9_]+$"
 
 DEFAULT_QUALITY_FILLER = {
     "masterpiece",
@@ -587,7 +653,6 @@ BANNED_INFLECTIONS = {
     "brunette": ("brunettes",),
     "redhead": ("redheads",),
     "child": ("children",),
-    "man": ("men",),
 }
 
 
@@ -786,15 +851,46 @@ def normalize_world(value: str) -> str:
     return low
 
 
-def infer_world(*texts: str) -> str:
+_WORLD_STRONG_TERMS = {
+    "fantasy": {
+        "mage", "wizard", "sorcerer", "knight", "paladin", "elf", "dwarf",
+        "cathedral", "castle", "rune", "staff", "sword", "dragon", "throne",
+    },
+    "cyberpunk": {
+        "cyber", "cyberpunk", "skyscraper", "chrome", "hologram", "android",
+        "cyborg", "hacker", "synth", "megacity", "datapad",
+    },
+    "modern": {
+        "office", "apartment", "laptop", "hospital", "school",
+        "supermarket", "subway", "sidewalk", "smartphone",
+    },
+    "historical": {
+        "1950s", "1980s", "victorian", "medieval", "soviet", "typewriter",
+        "steam", "wagon", "noir",
+    },
+    "post-apocalyptic": {
+        "wasteland", "bunker", "scavenger", "radiation", "apocalypse",
+        "derelict", "survivor",
+    },
+}
+
+
+def _world_scores(*texts: str) -> dict[str, int]:
     scores: dict[str, int] = {}
     for text in texts:
         words = set(re.findall(r"[a-z0-9'-]+", (text or "").lower().replace("_", " ")))
         for world, terms in _WORLD_TERMS.items():
             scores[world] = scores.get(world, 0) + len(words & terms)
+    return scores
+
+
+def infer_world(*texts: str) -> str:
+    scores = _world_scores(*texts)
     if not scores or max(scores.values()) == 0:
         return ""
-    return max(scores, key=scores.get)
+    # Deterministic tie-break: alphabetical world name, independent of the
+    # dictionary order (previously fantasy always won a tie by accident).
+    return sorted(scores.items(), key=lambda item: (-item[1], item[0]))[0][0]
 
 
 def role_tokens(role: str) -> list[str]:
@@ -829,10 +925,16 @@ def check_world_coherence(world: str, positive: str) -> tuple[bool, str]:
     world = normalize_world(world)
     if not world or world in {"other", "hybrid", "anime"}:
         return True, ""
+    scores = _world_scores(positive)
     detected = infer_world(positive)
     if not detected or detected == world:
         return True, ""
-    # Only report a hard conflict when both worlds have strong vocabulary.
+    # Only report a hard conflict when the detected world has strong vocabulary:
+    # a single ambiguous word ("neon" in a modern scene) must not reject it.
+    words = set(re.findall(r"[a-z0-9'-]+", (positive or "").lower().replace("_", " ")))
+    strong = words & _WORLD_STRONG_TERMS.get(detected, set())
+    if not strong and scores.get(detected, 0) < 2:
+        return True, ""
     return False, f"WORLD={world} conflicts with detected {detected}"
 
 
@@ -866,6 +968,7 @@ def verify_scene(
     world: str = "",
     require_role: bool = False,
     require_world: bool = False,
+    used_exposure_areas: Optional[list[str] | set[str]] = None,
 ) -> RuleViolations:
     """Validate one scene.
 
@@ -953,6 +1056,23 @@ def verify_scene(
             "vagina or anus; collarbone/upper chest/thigh alone do not count",
         )
 
+    if used_exposure_areas:
+        from .slot_dedup import exposure_area_from_positive, exposure_areas_from_positive
+
+        current_areas = exposure_areas_from_positive(positive)
+        if not current_areas:
+            area = exposure_area_from_positive(positive)
+            if area and area != "multiple":
+                current_areas = {area}
+        repeated = sorted(
+            current_areas & {str(area) for area in used_exposure_areas if area}
+        )
+        if repeated:
+            violations.add(
+                ViolationType.EXPOSURE_REPEAT,
+                f"Exposure area(s) {', '.join(repeated)} already used in an earlier scene",
+            )
+
     if require_environment and not check_environment_layer(positive):
         violations.add(
             ViolationType.MISSING_ENVIRONMENT,
@@ -966,7 +1086,7 @@ def verify_scene(
 
     name = scene.get("name", "")
     if not check_name_pattern(name):
-        violations.add(ViolationType.NAME_PATTERN, f"Name '{name}' doesn't match NNN_theme_location_action")
+        violations.add(ViolationType.NAME_PATTERN, f"Name '{name}' doesn't match NNNN_theme_location_action")
     if require_name_content and name:
         name_ok, name_msg = check_name_content(
             name, positive, scene.get("name_evidence", "") or name_evidence

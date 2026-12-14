@@ -29,11 +29,19 @@ def normalize_slot(text: Optional[str]) -> str:
 
 
 def similarity(a: str, b: str) -> float:
+    """Hybrid similarity: sequence ratio plus hashed-embedding cosine.
+
+    The embedding component catches reordered/rephrased slots while difflib
+    keeps the old sensitivity to shared substrings.
+    """
     if not a and not b:
         return 1.0
     if not a or not b:
         return 0.0
-    return difflib.SequenceMatcher(None, a, b).ratio()
+    ratio = difflib.SequenceMatcher(None, a, b).ratio()
+    from .semantic_dedup import semantic_similarity
+
+    return max(ratio, semantic_similarity(a, b))
 
 
 def _short(value: str, limit: int = 60) -> str:
@@ -90,14 +98,22 @@ def slots_from_name(name: str) -> SceneSlots:
     the action. Both the legacy 3-digit and the current 4-digit prefixes are
     stripped — a 4-digit-only regex here used to leave a digit inside the role.
     """
-    stem = re.sub(r"^\d{3,4}[_-]?", "", name or "").strip("_")
+    stem = re.sub(r"^\d{3,}[_-]?", "", name or "").strip("_")
 
     parts = [p for p in stem.split("_") if p]
     if not parts:
         return SceneSlots(name=name)
     role = parts[0].replace("-", " ")
-    place = parts[1].replace("-", " ") if len(parts) > 2 else ""
-    action = " ".join(p.replace("-", " ") for p in parts[2:]) if len(parts) > 2 else ""
+    if len(parts) == 1:
+        return SceneSlots(name=name, role=role)
+    place = parts[1].replace("-", " ")
+    if len(parts) == 2:
+        # A two-word name (NNNN_theme_location) still has a usable place; the
+        # action is recovered from the same word so the slots count as complete
+        # and continue-mode deduplication can see the scene.
+        action = parts[1].replace("-", " ")
+    else:
+        action = " ".join(p.replace("-", " ") for p in parts[2:])
     return SceneSlots(name=name, role=role, action=action, place=place)
 
 
@@ -111,7 +127,6 @@ def name_theme_from_slots(slots: SceneSlots, positive: str) -> str:
     """
     from .rules import NAME_STOPWORDS, is_subject_word
 
-    low = (positive or "").lower()
     words: list[str] = []
     for source, limit in ((slots.role, 1), (slots.place, 2), (slots.action, 2)):
         added = 0
@@ -244,7 +259,7 @@ def is_repeat_exposure_method(method: str, used_methods: set[str]) -> bool:
 
 def _name_key(name: str) -> str:
     """Descriptive part of a scene name: everything after the NNNN_ prefix."""
-    return re.sub(r"^\d{3,4}[_-]?", "", name or "").strip("_").lower()
+    return re.sub(r"^\d{3,}[_-]?", "", name or "").strip("_").lower()
 
 
 def is_duplicate(
@@ -338,6 +353,7 @@ class SlotLedger:
         from .writer import _safe_stem
 
         payload = {
+            "schema_version": 1,
             "output": f"{_safe_stem(self.output_name)}.json",
             "count": len(self.slots),
             "slots": [

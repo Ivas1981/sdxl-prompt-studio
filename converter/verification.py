@@ -1,15 +1,7 @@
 from typing import Optional
-from .schema import OutputScene, InputScene, RuleViolations
+from .schema import RuleViolations
 from .rules import (
-    verify_scene as check_scene,
-    build_violations_message,
-    check_banned_words,
-    check_abstractions,
-    check_prompt_length,
-    check_negative_length,
-    check_eye_contact,
-    check_name_pattern,
-    check_placeholder_start
+    verify_scene as check_scene
 )
 
 
@@ -28,6 +20,7 @@ def verify_scene(
     world: str = "",
     require_role: bool = False,
     require_world: bool = False,
+    used_exposure_areas: Optional[list[str] | set[str]] = None,
 ) -> RuleViolations:
     """Thin wrapper over `rules.verify_scene`.
 
@@ -49,6 +42,7 @@ def verify_scene(
         world=world,
         require_role=require_role,
         require_world=require_world,
+        used_exposure_areas=used_exposure_areas,
     )
 
 

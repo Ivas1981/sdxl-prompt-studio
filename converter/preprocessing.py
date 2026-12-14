@@ -1,8 +1,20 @@
 import re
-from typing import Optional, Tuple, Callable
+from typing import Optional, Tuple
 
 PLACEHOLDER_START = "{prompt}, "
-PLACEHOLDERS = ["{prompt}", "{subject}", "{Prompt}", "{scene}", "{concept}", "{subject description}", "{промпт}", "{ scientist}"]
+PLACEHOLDERS = [
+    "{prompt}",
+    "{subject}",
+    "{Prompt}",
+    "{scene}",
+    "{concept}",
+    "{subject description}",
+    "{промпт}",
+]
+_EXTRA_PLACEHOLDER_RE = re.compile(
+    r"\{\s*(?:subject(?:\s+description)?|scene|concept|промпт)\s*\}",
+    re.IGNORECASE,
+)
 LORA_PATTERN = re.compile(r"<(?:lora|lyco):[^>]+>", re.IGNORECASE)
 
 
@@ -35,13 +47,21 @@ def ensure_placeholder_start(text: str) -> str:
 PLACEHOLDER_TOKEN_RE = re.compile(r"^\s*\{.*?\}\s*,?\s*", re.IGNORECASE | re.DOTALL)
 
 
+def _strip_extra_placeholders(text: str) -> str:
+    """Drop non-canonical placeholder tokens (`{subject}`, `{scene}`, ...)."""
+    cleaned = _EXTRA_PLACEHOLDER_RE.sub("", text or "")
+    cleaned = re.sub(r",\s*,+", ",", cleaned)
+    return cleaned.strip(" ,")
+
+
 def force_placeholder_start(text: str, placeholder: str = "prompt") -> str:
     """Force the prompt to start with exactly `{placeholder}, `.
 
     LLMs often fabricate their own leading `{...}` construct, e.g. the input file
     name or the raw prompt body. This rewrites it to the canonical placeholder.
     Case is canonicalised as well: ``{PROMPT}`` must not reach the validator as
-    a different token.
+    a different token. Non-canonical placeholders anywhere in the text
+    (`{subject}`, `{scene}`, `{concept}`, ...) are removed.
     """
     text = text.strip()
     target = f"{{{placeholder}}}, "
@@ -52,14 +72,25 @@ def force_placeholder_start(text: str, placeholder: str = "prompt") -> str:
         re.IGNORECASE | re.DOTALL,
     )
     if leading:
-        return f"{target}{text[leading.end():].lstrip()}"
+        rest = text[leading.end():].lstrip()
+        return f"{target}{_strip_extra_placeholders(rest)}"
 
     marker = re.search(r"\{" + re.escape(placeholder) + r"\}", text, re.IGNORECASE)
     if marker:
         rest = text[marker.end():].lstrip().lstrip(",").lstrip()
-        return f"{target}{rest}"
+        return f"{target}{_strip_extra_placeholders(rest)}"
+
+    alt_leading = re.match(
+        r"^\s*\{\s*(?:subject(?:\s+description)?|scene|concept|промпт)\s*\}\s*,?\s*",
+        text,
+        re.IGNORECASE | re.DOTALL,
+    )
+    if alt_leading:
+        rest = text[alt_leading.end():].lstrip(" ,")
+        return f"{target}{_strip_extra_placeholders(rest)}"
 
     stripped = PLACEHOLDER_TOKEN_RE.sub("", text, count=1).strip()
+    stripped = _strip_extra_placeholders(stripped)
     return f"{target}{stripped}"
 
 
@@ -83,8 +114,8 @@ def _strip_subject_words(text: str) -> Tuple[str, int]:
 
     from .rules import (
         SUBJECT_IDENTITY_RE,
-        SUBJECT_APPEARANCE_RE,
         SECONDARY_ZONE_RE,
+        strip_subject_appearance,
     )
 
     prefix, tail = match.groups()
@@ -119,9 +150,10 @@ def _strip_subject_words(text: str) -> Tuple[str, int]:
             )
             segments[0] = cleaned
 
-    # Appearance: every pre-marker segment can carry subject looks.
+    # Appearance: every pre-marker segment can carry subject looks, but
+    # object descriptions ("short skirt", "tall windows") keep their words.
     for i in range(min(boundary, len(segments))):
-        cleaned, hits = SUBJECT_APPEARANCE_RE.subn(" ", segments[i])
+        cleaned, hits = strip_subject_appearance(segments[i])
         if hits:
             removed += hits
             segments[i] = re.sub(r"\s+", " ", cleaned).strip(" ,")
@@ -237,7 +269,7 @@ def fold_emphasis_weights(text: str) -> str:
 
 
 def normalize_name(original: str) -> str:
-    """Normalize a scene name to the NNN_theme pattern."""
+    """Normalize a scene name to the NNNN_theme pattern."""
     safe = original.lower()
     safe = re.sub(r"^\d+_?", "", safe)
     safe = re.sub(r"^(?:nnn|name|scene_name)[_\-\s]+", "", safe)
@@ -251,7 +283,7 @@ def normalize_name(original: str) -> str:
         "prompt", "wearing", "around", "through", "against", "very",
         "onto", "into", "with", "of", "a", "an", "the", "and", "this",
         "that", "from", "while", "under", "over", "at", "in", "on",
-        "to", "by", "for", "as", "near", "into",
+        "to", "by", "for", "as", "near",
     ):
         safe = re.sub(rf"(^|_){generic}(_|$)", "_", safe)
     safe = re.sub(r"_+", "_", safe).strip("_")
@@ -302,7 +334,20 @@ def sanitize_negative(negative: str, max_tags: Optional[int] = None) -> Tuple[st
         seen.add(key)
         kept.append(base_tag)
 
-    truncated = max(0, len(kept) - max_tags)
+    if len(kept) > max_tags:
+        # Preserve scene-specific tags while keeping the base quality floor:
+        # the old `kept[:max_tags]` cut scene tags that the model put after the
+        # base list, leaving only the generic base tags.
+        base_set = {tag.lower() for tag in BASE_NEGATIVE}
+        base_idx = [i for i, tag in enumerate(kept) if tag.lower() in base_set]
+        scene_idx = [i for i, tag in enumerate(kept) if tag.lower() not in base_set]
+        base_keep = base_idx[:min(min_tags, max_tags)]
+        room = max(0, max_tags - len(base_keep))
+        chosen = sorted(base_keep + scene_idx[:room])
+        truncated = len(kept) - len(chosen)
+        kept = [kept[i] for i in chosen]
+    else:
+        truncated = 0
     return ", ".join(kept[:max_tags]), dropped + truncated
 
 

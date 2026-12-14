@@ -18,7 +18,7 @@ ROLE: <role>
 WORLD: <world>
 ACTION: <action>
 PLACE: <place and time>
-POSITIVE: {prompt}, <ROLE/profession>, <clothing and state including exposure>, <action/pose>, <environment/location>, <light source and direction>, direct eye contact with viewer, in the foreground, medium shot, photorealistic
+POSITIVE: {prompt}, <ROLE/profession>, <clothing and state including exposure>, <action/pose>, <environment/location>, <light source and direction>, direct eye contact with viewer, in the foreground, medium shot, {{STYLE}}
 NEGATIVE: <base negative>, <2-4 tags opposite to this scene>
 
 INPUT RULES:
@@ -40,7 +40,8 @@ POSITIVE RULES:
 1. Start with exactly `{prompt}, `.
 2. Use this layer order: ROLE/profession -> clothing and its current state
    (including exposure) -> action/pose -> environment/location -> light ->
-   optional gaze -> optional spatial relation -> optional shot -> one style.
+   gaze -> spatial relation -> shot -> one style.
+   Every layer in this order is mandatory (see rule 3).
    The profession must be the first content layer after `{prompt}, `.
 3. The POSITIVE must contain these exact strings once:
    - gaze: `direct eye contact with viewer` or `looking at viewer` (skip only

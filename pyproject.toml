@@ -29,8 +29,8 @@ line-length = 100
 target-version = "py310"
 
 [tool.ruff.lint]
-# Start with critical errors only; broaden after the existing code is clean.
-select = ["E9", "F63", "F7", "F82"]
+# Critical pyflakes errors plus unused imports/locals and repeated dict keys.
+select = ["E9", "F63", "F7", "F82", "F401", "F841", "F601"]
 
 [tool.black]
 line-length = 100

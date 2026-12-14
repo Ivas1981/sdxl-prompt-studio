@@ -70,6 +70,7 @@ class ViolationType(str, Enum):
     NAME_WORLD_CONFLICT = "name_world_conflict"
     NEGATIVE_TEMPLATE = "negative_template"
     OUTFIT_REPEAT = "outfit_repeat"
+    EXPOSURE_REPEAT = "exposure_repeat"
     EXPOSURE_MISSING = "exposure_missing"
 
 

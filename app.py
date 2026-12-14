@@ -1,6 +1,6 @@
 import streamlit as st
 import json
-import asyncio
+import os
 import time
 from copy import deepcopy
 from pathlib import Path
@@ -12,22 +12,26 @@ BASE_DIR = Path(__file__).parent
 STATUS_TTL = 5.0
 sys.path.insert(0, str(BASE_DIR))
 
-from config_manager import LMStudioConfig, load_config, save_config
+from config_manager import load_config, save_config
 from converter.preset_manager import PresetManager, PRESETS
-from converter.profiles import PROFILES, build_system_prompt
-from converter.loaders import load_json_file, load_txt_files
-from converter.writer import resume_index_from_progress, get_output_path, OUTPUTS_DIR
+from converter.profiles import PROFILES
+from converter.loaders import (
+    decode_json_bytes,
+    decode_text_bytes,
+    read_text_file,
+)
+from converter.writer import resume_index_from_progress, get_output_path
 from converter.llm_client import LMStudioClient
-from converter.pipeline import process_scenes, GenerationStopped
 from converter.schema import InputScene
 from converter.schema import scene_to_dict
 from converter import generator_runner
 from ui_generator import _estimate_run
 import ui_components
 
-logger.remove()
-logger.add(sys.stderr, level="INFO")
-logger.add(BASE_DIR / "logs" / "app.log", rotation="7 days", level="INFO")
+if os.environ.get("SDXL_DISABLE_FILE_LOG") != "1":
+    logger.remove()
+    logger.add(sys.stderr, level="INFO")
+    logger.add(BASE_DIR / "logs" / "app.log", rotation="7 days", level="INFO")
 
 if "client" not in st.session_state:
     st.session_state.client = None
@@ -258,6 +262,13 @@ def _render_load_model_button():
         )
 
     if load_clicked:
+        from converter import activity
+
+        if activity.is_busy():
+            st.warning(
+                f"Идёт активный прогон ({activity.active_label()}) — дождитесь завершения."
+            )
+            return
         # deepcopy: `preset` is the shared presets.json entry, and the nested
         # load_params dict is mutated below — a shallow copy would rewrite the
         # defaults of the preset for the rest of the session.
@@ -301,6 +312,14 @@ def _render_load_model_button():
         st.rerun()
 
     if unload_clicked:
+        from converter import activity
+
+        if activity.is_busy():
+            st.warning(
+                f"Идёт активный прогон ({activity.active_label()}) — "
+                "модель активного прогона не выгружается."
+            )
+            return
         # Bypass the status cache: this action must see the real current set.
         loaded = client.get_loaded_models()
         with st.status("Выгрузка моделей из памяти LM Studio…", expanded=True) as status:
@@ -369,6 +388,20 @@ def _apply_sampling_to_preset() -> None:
 
     preset["sampling_params"] = sampling
     st.session_state.preset = preset
+
+
+def _context_warning(context_length, vram_gb: float = 11.0) -> Optional[str]:
+    """Warn when a large KV cache is unlikely to fit an 11 GB GPU."""
+    try:
+        ctx = int(str(context_length).strip())
+    except (TypeError, ValueError):
+        return None
+    if ctx > 4096:
+        return (
+            f"Context Length {ctx} > 4096: KV-кэш может не поместиться в {vram_gb:g} ГБ VRAM. "
+            "Для 11 ГБ GPU используйте 4096 или выключите «Выгружать KV-кэш на GPU»."
+        )
+    return None
 
 
 def _apply_preset_widget_state(preset: dict) -> None:
@@ -562,6 +595,9 @@ def render_settings_tab():
 
         st.subheader("Параметры загрузки модели")
         st.text_input("Context Length", key="settings_ctx_len")
+        ctx_warning = _context_warning(st.session_state.get("settings_ctx_len"))
+        if ctx_warning:
+            st.warning(ctx_warning)
         st.checkbox("Flash Attention", key="settings_flash_attn")
         st.checkbox(
             "Выгружать KV-кэш на GPU",
@@ -662,6 +698,10 @@ def render_rules_editor():
         key="rules_prompt_target",
     )
 
+    flash = st.session_state.pop("rules_reload_msg", None)
+    if flash:
+        st.success(flash)
+
     _render_banned_words_editor()
     st.divider()
     _render_limits_editor()
@@ -711,8 +751,14 @@ def _render_hot_reload():
                 st.error(f"Не удалось перезагрузить {module_path}: {e}")
                 return
 
-        st.success(f"Перечитано: {', '.join(reloaded)}")
-        st.caption("Новые значения применяются к следующим вызовам LLM.")
+        st.session_state["rules_reload_msg"] = (
+            f"Перечитано: {', '.join(reloaded)}. "
+            "Новые значения применяются к следующим вызовам LLM."
+        )
+        # app.py and the UI modules bind providers/rules at import time; a rerun
+        # re-executes the script against the reloaded modules so the list and
+        # labels rendered below are fresh immediately.
+        st.rerun()
 
 
 def _rules_path() -> Path:
@@ -880,7 +926,7 @@ def _render_reask_editor():
         index=current,
         format_func=lambda x: {
             0: "0 — отключить (быстрее, нарушения только логируются)",
-            1: "1 — один повтор (по умолчанию)",
+            1: "1 — один повтор",
             2: "2 — два повтора (медленнее, чище результат)",
         }.get(x, f"{x} — {x} повторов"),
         key="reask_attempts_radio",
@@ -946,6 +992,12 @@ def _render_system_prompt_editor(kind: str = "base_system"):
         if st.button("💾 Сохранить промпт", key=f"rules_save_prompt_{kind}"):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(edited, encoding="utf-8")
+            try:
+                from converter.prompt_history import record_snapshot
+
+                record_snapshot(kind, edited, metadata={"source": "rules_editor"})
+            except Exception:
+                pass
             st.success("Промпт сохранён. Нажмите «Перечитать» ниже, чтобы применить без перезапуска.")
 
 
@@ -1038,8 +1090,8 @@ def _render_converter_input() -> list[InputScene]:
                 scenes = list(cached["scenes"])
             else:
                 try:
-                    data = json.load(uploaded)
-                except json.JSONDecodeError as exc:
+                    data = decode_json_bytes(uploaded.getvalue())
+                except (json.JSONDecodeError, UnicodeDecodeError) as exc:
                     st.error(f"Не удалось прочитать JSON: {exc}")
                     data = []
                 if isinstance(data, dict):
@@ -1087,7 +1139,7 @@ def _render_converter_input() -> list[InputScene]:
                     scenes = list(cached["scenes"])
                 else:
                     for tf in txt_files:
-                        content = tf.read_text(encoding="utf-8").strip()
+                        content = read_text_file(tf).strip()
                         if content:
                             scenes.append({"name": tf.stem, "prompt": content, "negative_prompt": ""})
                     st.session_state["_conv_txt_cache"] = {
@@ -1102,7 +1154,7 @@ def _render_converter_input() -> list[InputScene]:
                 scenes = list(cached["scenes"])
             else:
                 for uf in uploaded:
-                    content = uf.read().decode("utf-8").strip()
+                    content = decode_text_bytes(uf.getvalue()).strip()
                     if content:
                         scenes.append({"name": uf.name.rsplit(".", 1)[0], "prompt": content, "negative_prompt": ""})
                 st.session_state["_conv_txt_upload_cache"] = {
@@ -1254,6 +1306,12 @@ def _render_converter_output(input_scenes: list[InputScene]) -> None:
 
             if started:
                 st.rerun()
+            else:
+                from converter import activity
+
+                st.error(
+                    f"Не удалось запустить конвертацию: {activity.describe() or 'прогон уже выполняется'}."
+                )
 
         if st.button("🔍 Проверить без LLM (dry-run)", key="main_dryrun_btn"):
             st.session_state.dryrun_report = _dry_run_report(input_scenes)

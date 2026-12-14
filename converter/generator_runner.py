@@ -6,7 +6,6 @@ a scene whose (role, action, place) matches an existing one is regenerated,
 and dropped after MAX_ATTEMPTS tries.
 """
 
-import asyncio
 import contextlib
 import re
 import threading
@@ -14,7 +13,7 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Optional
 
 from loguru import logger
 
@@ -45,7 +44,7 @@ from converter.writer import (
 from converter.preprocessing import sanitize_negative
 from converter.profiles import build_generator_prompt, get_profile
 from converter.response_parser import parse_marked_response
-from converter.rules import check_banned_words, check_name_content, clean_comment
+from converter.rules import check_banned_words, clean_comment
 from converter.schema import InputScene, scene_to_dict
 from converter.slot_dedup import (
     EXPOSURE_RECENT_WINDOW,
@@ -63,7 +62,7 @@ from converter.slot_dedup import (
     slots_from_name,
 )
 from converter.verification import verify_scene
-from . import prompt_tweaks
+from . import activity
 from . import rules as rules_module
 from .rules import PLACEHOLDER_START, build_violations_message
 
@@ -72,6 +71,8 @@ MAX_ATTEMPTS = 3
 _executor = ThreadPoolExecutor(max_workers=1)
 _lock = threading.Lock()
 _stop_event = threading.Event()
+_generation = 0
+RESET_TIMEOUT = 5.0
 
 _PLACE_FOCUS_OPTIONS = [
     ("a photo studio with seamless backdrops, midday", "soft diffused light from a large front window"),
@@ -120,6 +121,16 @@ def _theme_requires_override(themes: list[str]) -> bool:
             "fixed location",
             "one location",
             "never leaves",
+            # Russian themes are first-class in this app.
+            "всегда в",
+            "всегда на",
+            "одна комната",
+            "одно место",
+            "одна локация",
+            "только в",
+            "только на",
+            "фиксированная локация",
+            "не покидает",
         )
     )
 
@@ -300,12 +311,42 @@ def request_stop() -> None:
     _stop_event.set()
 
 
-def reset() -> None:
-    global _state, _future
+def reset(timeout: float = RESET_TIMEOUT) -> bool:
+    """Stop the previous worker before starting a clean state.
+
+    The old implementation replaced `_state`/`_future` and cleared the stop
+    event while the worker was still running in the single-thread executor:
+    the stale worker kept writing into the new state and the next run queued
+    behind it. Now the stop flag is set, the future is cancelled/awaited (up to
+    `timeout`), and only a worker that actually finished is discarded. When the
+    timeout expires the old state is kept visible and its stop flag stays set so
+    a new run cannot be queued behind a stuck one.
+    """
+    global _state, _future, _generation
     with _lock:
-        _state = GeneratorState()
-        _future = None
-    _stop_event.clear()
+        old_future = _future
+        old_state = _state
+
+    _stop_event.set()
+    if old_future is not None and not old_future.done():
+        old_future.cancel()
+        try:
+            old_future.result(timeout=timeout)
+        except Exception:
+            pass
+
+    finished = old_future is None or old_future.done()
+    with _lock:
+        if finished:
+            _generation += 1
+            _state = GeneratorState()
+            _future = None
+        else:
+            _state = old_state
+            _future = old_future
+    if finished:
+        _stop_event.clear()
+    return finished
 
 
 def clear_stop() -> None:
@@ -338,11 +379,15 @@ def start_conversion(
     fresh run (`continue_file=False`) truncates the file first. With `continue_file=True`
     the existing output is kept and new scenes are written after it.
     """
-    global _state, _future
+    global _state, _future, _generation
 
     with _lock:
         if _state.running and not _state.done:
             return False
+        if not activity.acquire("generator", "конвертер", model):
+            logger.warning(f"Conversion rejected: {activity.describe()}")
+            return False
+        _generation += 1
         _state = GeneratorState(
             running=True,
             started=True,
@@ -426,7 +471,9 @@ def start_conversion(
                 _state.model_load_seconds = time.monotonic() - load_started
                 _state.started_at = time.monotonic()
 
-            results = asyncio.run(
+            from .async_runner import run as run_async
+
+            results = run_async(
                 process_scenes(
                     scenes=scenes,
                     output_name=output_name,
@@ -485,7 +532,14 @@ def start_conversion(
                 _state.running = False
                 _state.results = partial
 
-    _future = _executor.submit(_worker)
+        finally:
+            activity.release("generator")
+
+    try:
+        _future = _executor.submit(_worker)
+    except Exception:
+        activity.release("generator")
+        raise
     return True
 
 
@@ -543,7 +597,7 @@ def detect_interrupted_generation(output_name: str) -> Optional[dict]:
 
 
 def start_generation(config: GeneratorConfig, client) -> bool:
-    global _state, _future
+    global _state, _future, _generation
 
     if config.count < 1:
         logger.error(f"Generator count must be >= 1, got {config.count}")
@@ -556,6 +610,10 @@ def start_generation(config: GeneratorConfig, client) -> bool:
                 f"(scene {_state.processing}/{_state.total})"
             )
             return False
+        if not activity.acquire("generator", "генератор", config.model):
+            logger.warning(f"Generation rejected: {activity.describe()}")
+            return False
+        _generation += 1
         _state = GeneratorState(
             running=True,
             started=True,
@@ -675,7 +733,8 @@ def start_generation(config: GeneratorConfig, client) -> bool:
                             "place": slots.place,
                             "prompt": accepted["prompt"],
                             "negative_prompt": accepted["negative_prompt"],
-                            "violations": accepted.get("violations", []),
+                            "violations": accepted.get("violations", {}),
+                            "soft_violations": accepted.get("soft_violations", []),
                         }
                     )
                     if accepted.get("violations"):
@@ -715,8 +774,28 @@ def start_generation(config: GeneratorConfig, client) -> bool:
                 _state.done = True
                 _state.running = False
 
-    _future = _executor.submit(_worker)
+        finally:
+            activity.release("generator")
+
+    try:
+        _future = _executor.submit(_worker)
+    except Exception:
+        activity.release("generator")
+        raise
     return True
+
+
+def _report_violations(violations) -> dict[str, str]:
+    """Blocking violations in one shape for accepted and best paths.
+
+    Soft layer violations are reported separately (`soft_violations`) and never
+    counted as failed checks; the old accepted path mixed both into a list and
+    the best path returned a dict of blocking violations only.
+    """
+    return {
+        v.value: violations.details.get(v.value, "")
+        for v in violations.violations
+    }
 
 
 def _filter_reask(violations, exposure_repeat: str, config: GeneratorConfig):
@@ -836,7 +915,7 @@ def _generate_one_scene(
         response = _call_model(client, config, system_prompt, user_message)
         if not response:
             logger.warning(f"Scene #{number}: no response from LLM")
-            violation_reason = "Model returned nothing. Produce all six labels."
+            violation_reason = "Model returned nothing. Produce all seven labels."
             continue
 
         parsed = parse_marked_response(response)
@@ -898,10 +977,11 @@ def _generate_one_scene(
             for part in (parsed.action, parsed.place)
             if part and part.strip()
         )
-        if not slots.world:
-            from converter.rules import infer_world
+        from converter.rules import infer_world
 
-            slots.world = infer_world(slots.role, slots.name)
+        world_from_name = infer_world(slots.role, slots.name) if not slots.world else slots.world
+        if not slots.world:
+            slots.world = world_from_name
 
         scene = InputScene(
             name=slots.name or f"{number:04d}_scene",
@@ -943,9 +1023,7 @@ def _generate_one_scene(
         )
         positive = fix_exposure_anatomy(positive)
         if not slots.world:
-            from converter.rules import infer_world
-
-            slots.world = infer_world(positive)
+            slots.world = infer_world(positive) or world_from_name
         if slots.world:
             positive = rewrite_world_conflict(
                 positive,
@@ -958,8 +1036,8 @@ def _generate_one_scene(
             )
         positive = ensure_role_in_positive(positive, slots.role)
         negative, _ = sanitize_negative(parsed.negative)
-        negative = repair_negative_specificity(negative, positive)
         negative = remove_negative_contradictions(negative, positive)
+        negative = repair_negative_specificity(negative, positive)
         slots.outfit = outfit_from_positive(positive)
         slots.exposure_area = exposure_area_from_positive(positive)
         slots.exposure_method = exposure_method_from_positive(positive)
@@ -994,12 +1072,6 @@ def _generate_one_scene(
         # Validate the name the file will actually carry: the name is normalised
         # below, so a camelCase name would burn an attempt and still end up
         # rewritten.
-        if not slots.world:
-            from converter.rules import infer_world
-
-            slots.world = (
-                infer_world(slots.role, slots.name) or infer_world(positive)
-            )
         name_evidence = " ".join(
             part for part in (slots.role, slots.world, slots.place, slots.action) if part
         )
@@ -1035,15 +1107,17 @@ def _generate_one_scene(
             "name": resolved_name,
             "prompt": positive,
             "negative_prompt": negative,
-            "violations": [v.value for v in violations.all_types()],
         }
-        if exposure_repeat:
-            result["violations"].append("exposure_repeat")
         slots.name = resolved_name
 
         violations, exposure_repeat = _filter_reask(
             violations, exposure_repeat, config
         )
+        result["soft_violations"] = [v.value for v in violations.soft_violations]
+        reported = _report_violations(violations)
+        if exposure_repeat:
+            reported["exposure_repeat"] = exposure_repeat
+        result["violations"] = reported
         if not violations.has_violations and not exposure_repeat:
             # A soft layer violation only buys a retry in "retry_once" mode.
             if violations.has_soft_violations and soft_retry_left > 0:
@@ -1084,9 +1158,12 @@ def _generate_one_scene(
                 violation_reason += "\n" + exposure_repeat
             previous_positive = positive
             previous_negative = negative
+            # Log violation types only: details can contain clothing fragments
+            # ("Outfit '...' repeats") and must not leak into log files.
+            violation_types = ", ".join(v.value for v in violations.violations)
             logger.warning(
-                f"Scene #{number}: attempt {attempt} rejected, violations: {blocking}"
-                + (f" + {exposure_repeat}" if exposure_repeat else "")
+                f"Scene #{number}: attempt {attempt} rejected, violations: {violation_types}"
+                + (f" + exposure_repeat" if exposure_repeat else "")
             )
         elif exposure_repeat:
             violation_reason = exposure_repeat
@@ -1112,22 +1189,37 @@ def _generate_one_scene(
                 s.exposure_method for s in ledger.recent() if s.exposure_method
             },
         )
+        best_name_evidence = " ".join(
+            part
+            for part in (
+                best_slots.role,
+                best_slots.world,
+                best_slots.place,
+                best_slots.action,
+            )
+            if part
+        )
         post = verify_scene(
             {
                 "name": best["name"],
                 "positive": best["prompt"],
                 "negative": best["negative_prompt"],
             },
+            used_outfits=[s.outfit for s in ledger.recent() if s.outfit],
+            camera_terms_to_avoid=profile.get("camera_terms_to_avoid") or None,
             require_exposure=exposure_required,
             require_environment=True,
             require_light=True,
             require_name_content=False,
+            name_evidence=best_name_evidence,
+            role=best_slots.role,
+            world=best_slots.world,
             require_role=True,
             require_world=True,
         )
-        best["violations"] = {
-            v.value: post.details.get(v, "") for v in post.violations
-        }
+        post, _ = _filter_reask(post, "", config)
+        best["violations"] = _report_violations(post)
+        best["soft_violations"] = [v.value for v in post.soft_violations]
         if best["violations"]:
             logger.warning(
                 f"Scene #{number}: accepted with violations after {attempts_used} attempts: "
@@ -1197,7 +1289,6 @@ def _build_user_message(
     used_exposure_methods: str = "",
     area_focus: str = "",
     used_actions: str = "",
-    used_names: str = "",
     place_focus: str = "",
     method_focus: str = "",
 ) -> str:
@@ -1299,7 +1390,7 @@ def _build_user_message(
             lines.append(f"NEGATIVE: {previous_negative}")
             lines.append("")
 
-    lines.append("Reply using the six labels from the instructions.")
+    lines.append("Reply using the seven labels from the instructions.")
 
     return "\n".join(lines)
 
@@ -1309,7 +1400,7 @@ def _sampling_for(config: GeneratorConfig) -> dict:
 
     `temperature: null`    -> the value the UI asked for (unchanged behaviour)
     `temperature: 0.25`    -> always 0.25, regardless of the UI slider
-    `temperature: "preset"`-> the preset's own temperature (0.2 for gemma-dense)
+    `temperature: "preset"`-> the preset's own temperature (e.g. 0.6 for gemma-dense)
     `repeat_penalty: 1.15` -> override the preset's repeat penalty
     """
     from .prompt_tweaks import float_setting, get
@@ -1332,7 +1423,7 @@ def _sampling_for(config: GeneratorConfig) -> dict:
 
 
 def _call_model(client, config: GeneratorConfig, system_prompt: str, user_message: str) -> Optional[str]:
-    import asyncio
+    from .async_runner import run as run_async
 
     preset = {
         "sampling_params": _sampling_for(config),
@@ -1348,7 +1439,7 @@ def _call_model(client, config: GeneratorConfig, system_prompt: str, user_messag
             structured=False,
         )
 
-    return asyncio.run(_go())
+    return run_async(_go())
 
 
 def _append_output(scene: dict, output_name: str) -> None:

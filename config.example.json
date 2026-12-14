@@ -1,8 +1,12 @@
 {
-  "lmstudio_url": "http://127.0.0.1:1234",
+  "lmstudio_url": "http://localhost:1234",
   "api_key": "",
   "model": "",
   "profile": "photoreal",
   "max_concurrency": 1,
-  "ui_redesign": true
+  "ui_redesign": true,
+  "reask_environment": true,
+  "reask_light": true,
+  "reask_exposure_area": true,
+  "reask_outfit": true
 }

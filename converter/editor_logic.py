@@ -1,8 +1,9 @@
 import hashlib
 import re
-from typing import Optional
-from .schema import OutputScene, InputScene, ViolationType, RuleViolations
-from .rules import LIMITS, NAME_PATTERN, verify_scene
+from collections import OrderedDict
+from pathlib import Path
+from .schema import OutputScene, RuleViolations
+from .rules import NAME_PATTERN, verify_scene
 from .preprocessing import (
     ensure_placeholder_start,
     fold_emphasis_weights,
@@ -14,6 +15,40 @@ from .preprocessing import (
 MAX_UNDO = 50
 _CHECK_CACHE: dict[str, list[RuleViolations]] = {}
 _CHECK_CACHE_MAX = 4
+_SCENE_CACHE: "OrderedDict[tuple, RuleViolations]" = OrderedDict()
+_SCENE_CACHE_MAX = 4096
+
+
+def clear_check_cache() -> None:
+    _CHECK_CACHE.clear()
+    _SCENE_CACHE.clear()
+
+
+def _rules_version() -> tuple:
+    """Signature of every rules input that can change verify_scene output."""
+    from . import rules as rules_module
+
+    def _pattern_list(name: str) -> tuple:
+        value = getattr(rules_module, name, ())
+        return tuple(
+            p.pattern if hasattr(p, "pattern") else str(p) for p in value
+        )
+
+    return (
+        tuple(sorted(rules_module.BANNED_WORDS)),
+        tuple(sorted(rules_module.BANNED_ABSTRACTIONS)),
+        tuple(rules_module.BASE_NEGATIVE),
+        tuple(sorted(rules_module.LIMITS.items())),
+        tuple(sorted(rules_module.QUALITY_FILLER)),
+        rules_module.LAYER_CHECK_MODE,
+        _pattern_list("EYE_CONTACT_PATTERNS"),
+        _pattern_list("SPATIAL_PATTERNS"),
+        _pattern_list("SHOT_PATTERNS"),
+        _pattern_list("STYLE_PATTERNS"),
+        _pattern_list("ENVIRONMENT_PATTERNS"),
+        _pattern_list("LIGHT_PATTERNS"),
+        rules_module.NAME_PATTERN.pattern,
+    )
 
 
 def check_file(scenes: list[OutputScene]) -> list[RuleViolations]:
@@ -21,8 +56,9 @@ def check_file(scenes: list[OutputScene]) -> list[RuleViolations]:
 
     Delegating to `rules.verify_scene` keeps the editor and the converter in
     agreement: the editor must not pass a scene the converter would reject.
-    Results are cached by content: re-rendering a 1000-scene editor must not
-    re-verify every scene on every keystroke.
+    Two cache layers: the whole file by content, and each scene by
+    `(name, positive, negative, rules version)` so editing one scene only
+    re-verifies that scene.
     """
     signature = hashlib.md5(
         repr([(s.name, s.positive, s.negative) for s in scenes]).encode("utf-8")
@@ -31,14 +67,24 @@ def check_file(scenes: list[OutputScene]) -> list[RuleViolations]:
     if cached is not None:
         return cached
 
-    result = [
-        verify_scene(
-            {"name": scene.name, "positive": scene.positive, "negative": scene.negative},
-            positive=scene.positive,
-            negative=scene.negative,
-        )
-        for scene in scenes
-    ]
+    version = _rules_version()
+    result: list[RuleViolations] = []
+    for scene in scenes:
+        key = (scene.name, scene.positive, scene.negative, version)
+        entry = _SCENE_CACHE.get(key)
+        if entry is None:
+            entry = verify_scene(
+                {"name": scene.name, "positive": scene.positive, "negative": scene.negative},
+                positive=scene.positive,
+                negative=scene.negative,
+            )
+            _SCENE_CACHE[key] = entry
+            _SCENE_CACHE.move_to_end(key)
+            while len(_SCENE_CACHE) > _SCENE_CACHE_MAX:
+                _SCENE_CACHE.popitem(last=False)
+        else:
+            _SCENE_CACHE.move_to_end(key)
+        result.append(entry)
     _CHECK_CACHE[signature] = result
     while len(_CHECK_CACHE) > _CHECK_CACHE_MAX:
         _CHECK_CACHE.pop(next(iter(_CHECK_CACHE)))
@@ -96,13 +142,36 @@ def accept_pending(scenes: list[OutputScene], pending: list[dict]) -> list[Outpu
     return result
 
 
+def dry_run_scenes(scenes: list[OutputScene]) -> list[dict]:
+    """Validate scenes without any LLM call (deterministic rule checks)."""
+    from .rules import build_violations_message, verify_scene
+
+    rows: list[dict] = []
+    for index, scene in enumerate(scenes):
+        violations = verify_scene(
+            {"name": scene.name, "positive": scene.positive, "negative": scene.negative},
+            positive=scene.positive,
+            negative=scene.negative,
+        )
+        rows.append(
+            {
+                "index": index,
+                "name": scene.name,
+                "blocking": [v.value for v in violations.violations],
+                "soft": [v.value for v in violations.soft_violations],
+                "message": build_violations_message(violations, include_soft=True),
+            }
+        )
+    return rows
+
+
 def renumber_scenes(scenes: list[OutputScene]) -> list[OutputScene]:
     from .preprocessing import normalize_name
 
     result = []
     for idx, scene in enumerate(scenes):
         raw = scene.name or "scene"
-        raw = re.sub(r"^\d{3,4}_", "", raw)
+        raw = re.sub(r"^\d+_", "", raw)
         theme = normalize_name(raw)
         words = [word for word in theme.split("_") if word][:5]
         if not words:
@@ -124,22 +193,35 @@ def renumber_scenes(scenes: list[OutputScene]) -> list[OutputScene]:
 
 def export_subset(scenes: list[OutputScene], output_path: str, format_type: str = "json") -> str:
     import json
-    
+
     if format_type == "txt":
         lines = []
         for scene in scenes:
+            lines.append(f"NAME: {scene.name}")
             lines.append(scene.positive)
             lines.append("")
             lines.append(f"NEGATIVE: {scene.negative}")
             lines.append("")
         content = "\n".join(lines)
+    elif format_type == "csv":
+        import csv
+        import io
+
+        buffer = io.StringIO()
+        writer = csv.writer(buffer)
+        writer.writerow(["name", "positive", "negative"])
+        for scene in scenes:
+            writer.writerow([scene.name, scene.positive, scene.negative])
+        content = buffer.getvalue()
+    elif format_type == "positive":
+        content = "\n".join(scene.positive for scene in scenes) + ("\n" if scenes else "")
     else:
         from .schema import scene_to_dict
         content = json.dumps([scene_to_dict(s) for s in scenes], indent=2, ensure_ascii=False)
-    
-    with open(output_path, "w", encoding="utf-8") as f:
-        f.write(content)
-    
+
+    from .writer import _atomic_write_text
+
+    _atomic_write_text(Path(output_path), content)
     return output_path
 
 

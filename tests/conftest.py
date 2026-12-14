@@ -6,6 +6,7 @@ failures (e.g. model "m") into the project log, indistinguishable from real
 application errors.
 """
 
+import os
 import sys
 from pathlib import Path
 
@@ -20,7 +21,21 @@ if str(PROJECT_ROOT) not in sys.path:
 def _isolated_loguru_sink(tmp_path):
     from loguru import logger
 
+    from converter import editor_logic
+
+    previous = os.environ.get("SDXL_DISABLE_FILE_LOG")
+    os.environ["SDXL_DISABLE_FILE_LOG"] = "1"
     logger.remove()
     logger.add(tmp_path / "test.log", level="INFO")
-    yield
-    logger.remove()
+    editor_logic.clear_check_cache()
+    try:
+        yield
+    finally:
+        if previous is None:
+            os.environ.pop("SDXL_DISABLE_FILE_LOG", None)
+        else:
+            os.environ["SDXL_DISABLE_FILE_LOG"] = previous
+        from converter import activity
+
+        activity.reset()
+        logger.remove()
