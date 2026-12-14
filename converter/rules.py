@@ -866,6 +866,7 @@ def verify_scene(
     world: str = "",
     require_role: bool = False,
     require_world: bool = False,
+    used_exposure_areas: Optional[list[str] | set[str]] = None,
 ) -> RuleViolations:
     """Validate one scene.
 
@@ -952,6 +953,23 @@ def verify_scene(
             "No intimate exposure: show breasts, buttocks, pubic area/vulva/"
             "vagina or anus; collarbone/upper chest/thigh alone do not count",
         )
+
+    if used_exposure_areas:
+        from .slot_dedup import exposure_area_from_positive, exposure_areas_from_positive
+
+        current_areas = exposure_areas_from_positive(positive)
+        if not current_areas:
+            area = exposure_area_from_positive(positive)
+            if area and area != "multiple":
+                current_areas = {area}
+        repeated = sorted(
+            current_areas & {str(area) for area in used_exposure_areas if area}
+        )
+        if repeated:
+            violations.add(
+                ViolationType.EXPOSURE_REPEAT,
+                f"Exposure area(s) {', '.join(repeated)} already used in an earlier scene",
+            )
 
     if require_environment and not check_environment_layer(positive):
         violations.add(

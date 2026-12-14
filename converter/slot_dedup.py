@@ -96,8 +96,16 @@ def slots_from_name(name: str) -> SceneSlots:
     if not parts:
         return SceneSlots(name=name)
     role = parts[0].replace("-", " ")
-    place = parts[1].replace("-", " ") if len(parts) > 2 else ""
-    action = " ".join(p.replace("-", " ") for p in parts[2:]) if len(parts) > 2 else ""
+    if len(parts) == 1:
+        return SceneSlots(name=name, role=role)
+    place = parts[1].replace("-", " ")
+    if len(parts) == 2:
+        # A two-word name (NNNN_theme_location) still has a usable place; the
+        # action is recovered from the same word so the slots count as complete
+        # and continue-mode deduplication can see the scene.
+        action = parts[1].replace("-", " ")
+    else:
+        action = " ".join(p.replace("-", " ") for p in parts[2:])
     return SceneSlots(name=name, role=role, action=action, place=place)
 
 

@@ -29,9 +29,30 @@ from converter.writer import write_output
 PROGRESS_FILE = ".progress.json"
 LEGACY_PROGRESS_FILE = "progress.json"
 
-_JOB: dict = {}
-_JOB = {"running": False, "done": 0, "total": 0, "error": None}
+_JOB: dict = {
+    "running": False,
+    "done": 0,
+    "total": 0,
+    "error": None,
+    "namespace": "",
+    "token": 0,
+}
 _PENDING: list[dict] = []
+
+
+def _reset_reprocess_state(namespace: str = "") -> None:
+    """Invalidate the current reprocess job and drop diffs of the previous file."""
+    _PENDING.clear()
+    _JOB.update(
+        {
+            "running": False,
+            "done": 0,
+            "total": 0,
+            "error": None,
+            "namespace": namespace,
+            "token": int(_JOB.get("token", 0)) + 1,
+        }
+    )
 
 
 def _load_scenes(data) -> tuple[list[OutputScene], list[str]]:
@@ -161,9 +182,10 @@ def render_editor_ui():
         st.session_state.editor_path = source.path
         st.session_state.editor_dirty = False
         st.session_state.editor_selected = set()
-        # Undo snapshots belong to the previous file; restoring them here
-        # would splice foreign scenes into the new one.
+        # Undo snapshots and pending reprocess diffs belong to the previous
+        # file; restoring them here would splice foreign scenes into the new one.
         st.session_state.editor_undo = []
+        _reset_reprocess_state(source.key)
         if skipped:
             st.warning(f"Пропущено записей: {len(skipped)} — {', '.join(skipped[:5])}")
         if not scenes:
@@ -401,7 +423,7 @@ def _render_table_mode(scenes: list[OutputScene], namespace: str):
             st.rerun()
     with col3:
         if st.button("♻️ Переобработать выбранные", key="editor_reprocess_btn"):
-            _start_reprocess(scenes)
+            _start_reprocess(scenes, namespace)
     with col4:
         if st.button("💾 Сохранить", key="editor_save_btn"):
             path = st.session_state.get("editor_path")
@@ -478,7 +500,7 @@ def _render_raw_mode(scenes: list[OutputScene], namespace: str):
         st.success(f"Сохранено в {saved_path}")
 
 
-def _start_reprocess(scenes: list[OutputScene]) -> None:
+def _start_reprocess(scenes: list[OutputScene], namespace: str = "") -> None:
     """Run `refine_scene` for every selected scene in a worker thread."""
     if _JOB["running"]:
         st.warning("Переобработка уже выполняется")
@@ -508,101 +530,144 @@ def _start_reprocess(scenes: list[OutputScene]) -> None:
         for i in indices
     ]
 
+    _PENDING.clear()
+    _JOB["token"] = int(_JOB.get("token", 0)) + 1
+    token = _JOB["token"]
     job = {
         "client": client,
         "model": model,
         "preset": dict(st.session_state.get("preset") or {}),
         "comment": (st.session_state.get("editor_reprocess_comment") or "").strip(),
-        "profile": st.session_state.get("profile", "photoreal"),
+        "profile_id": st.session_state.get("profile", "photoreal"),
+        "namespace": namespace,
+        "token": token,
         "payload": payload,
     }
 
-    _PENDING.clear()
-    _JOB.update({"running": True, "done": 0, "total": len(payload), "error": None})
+    _JOB.update(
+        {
+            "running": True,
+            "done": 0,
+            "total": len(payload),
+            "error": None,
+            "namespace": namespace,
+        }
+    )
 
     threading.Thread(target=_reprocess_worker, args=(job,), daemon=True).start()
 
 
 def _reprocess_worker(job: dict) -> None:
     from converter.pipeline import refine_scene
-    from converter.profiles import build_system_prompt
+    from converter.profiles import build_system_prompt, get_profile
     from converter.schema import InputScene
 
     client = job["client"]
     model = job["model"]
     preset = job["preset"]
-    profile = job["profile"]
+    profile_id = job["profile_id"]
+    profile_info = get_profile(profile_id) or {}
     comment = job["comment"]
+    namespace = job.get("namespace", "")
+    token = job.get("token")
+    steps = len(job["payload"])
 
-    try:
-        client.ensure_model_loaded(model, preset)
-    except Exception as e:
-        _JOB.update({"running": False, "error": f"Не удалось загрузить модель: {e}"})
-        return
+    def _is_current() -> bool:
+        return _JOB.get("token") == token
 
-    for item in job["payload"]:
-        idx = item["index"]
-        current_violations = verify_scene({
-            "name": item["name"],
-            "positive": item["positive"],
-            "negative": item["negative"],
-        })
-        violations_message = build_violations_message(current_violations)
-
-        prefix = f"Fix these violations:\n{violations_message}\n" if violations_message else ""
-        # The comment is passed as user_comment; appending it to the
-        # violations prefix duplicated it in the system prompt.
-        system_prompt = build_system_prompt(profile, comment, prefix)
-        system_prompt += nudity_input_hint(item["positive"])
-
-        scene = InputScene(
-            name=item["name"],
-            prompt=item["positive"],
-            negative_prompt=item["negative"],
-        )
-
-        name_pin = item["name"] if rules_module.NAME_PATTERN.match(item["name"] or "") else None
-
-        try:
-            refined = asyncio.run(refine_scene(
-                scene,
-                client,
-                system_prompt,
-                violations_message,
-                comment,
-                name_pin=name_pin,
-                model=model,
-                preset=preset,
-                previous_positive=item["positive"],
-                previous_negative=item["negative"],
-                index=idx,
-            ))
-        except Exception as e:
-            refined = OutputScene(
-                name=item["name"],
-                positive="",
-                negative="",
-            )
-            _PENDING.append(_build_diff(item, refined, error=str(e)))
-            _JOB["done"] += 1
-            continue
-
-        if refined.positive:
-            from converter.layer_repair import finalize_scene
-
-            refined.positive, refined.negative = finalize_scene(
-                refined.positive,
-                refined.negative,
-                profile,
-            )
-
-        _PENDING.append(_build_diff(item, refined))
+    def _report(item: dict, refined: OutputScene, error: Optional[str] = None) -> None:
+        if not _is_current():
+            return
+        _PENDING.append(_build_diff(item, refined, error=error, namespace=namespace))
         _JOB["done"] += 1
 
-    _JOB["running"] = False
+    done = 0
+    try:
+        try:
+            client.ensure_model_loaded(model, preset)
+        except Exception as e:
+            if _is_current():
+                _JOB["error"] = f"Не удалось загрузить модель: {e}"
+                _JOB["done"] = 0
+            return
+        if _is_current() and _JOB.get("total") != steps:
+            _JOB["total"] = steps
+
+        for item in job["payload"]:
+            if not _is_current():
+                return
+            idx = item["index"]
+            current_violations = verify_scene({
+                "name": item["name"],
+                "positive": item["positive"],
+                "negative": item["negative"],
+            })
+            violations_message = build_violations_message(current_violations)
+
+            prefix = f"Fix these violations:\n{violations_message}\n" if violations_message else ""
+            # The comment is passed as user_comment; appending it to the
+            # violations prefix duplicated it in the system prompt.
+            system_prompt = build_system_prompt(profile_id, comment, prefix)
+            system_prompt += nudity_input_hint(item["positive"])
+
+            scene = InputScene(
+                name=item["name"],
+                prompt=item["positive"],
+                negative_prompt=item["negative"],
+            )
+
+            name_pin = item["name"] if rules_module.NAME_PATTERN.match(item["name"] or "") else None
+
+            try:
+                refined = asyncio.run(refine_scene(
+                    scene,
+                    client,
+                    system_prompt,
+                    violations_message,
+                    comment,
+                    name_pin=name_pin,
+                    model=model,
+                    preset=preset,
+                    previous_positive=item["positive"],
+                    previous_negative=item["negative"],
+                    index=idx,
+                ))
+            except Exception as e:
+                refined = OutputScene(
+                    name=item["name"],
+                    positive="",
+                    negative="",
+                )
+                _report(item, refined, error=str(e))
+                done += 1
+                continue
+
+            if refined.positive:
+                from converter.layer_repair import finalize_scene
+
+                refined.positive, refined.negative = finalize_scene(
+                    refined.positive,
+                    refined.negative,
+                    profile_info,
+                )
+
+            _report(item, refined)
+            done += 1
+    except Exception as e:
+        if _is_current():
+            _JOB["error"] = str(e)
+    finally:
+        if _is_current():
+            _JOB["done"] = done
+            _JOB["running"] = False
 
 
-def _build_diff(item: dict, refined: OutputScene, error: Optional[str] = None) -> dict:
+def _build_diff(
+    item: dict,
+    refined: OutputScene,
+    error: Optional[str] = None,
+    namespace: str = "",
+) -> dict:
     if refined.positive:
         violations = verify_scene({
             "name": refined.name,
@@ -623,6 +688,7 @@ def _build_diff(item: dict, refined: OutputScene, error: Optional[str] = None) -
         "new_negative": refined.negative,
         "violations_after": after,
         "error": error,
+        "namespace": namespace,
     }
 
 
@@ -643,7 +709,7 @@ def _render_reprocess_panel(scenes: list[OutputScene], namespace: str) -> None:
     if st.button("✅ Принять все", key=f"{namespace}|accept_all_btn"):
         _push_undo(scenes)
         for pos in range(len(_PENDING) - 1, -1, -1):
-            _accept_diff(scenes, pos)
+            _accept_diff(scenes, pos, namespace)
         _PENDING.clear()
         _drop_scene_widgets(namespace, range(len(scenes)))
         st.session_state.editor_dirty = True
@@ -677,7 +743,7 @@ def _render_reprocess_panel(scenes: list[OutputScene], namespace: str) -> None:
             with col_a:
                 if st.button("✅ Принять", key=f"{namespace}|accept_{diff['index']}"):
                     _push_undo(scenes)
-                    _accept_diff(scenes, pos)
+                    _accept_diff(scenes, pos, namespace)
                     _drop_scene_widgets(namespace, range(len(scenes)))
                     st.rerun()
             with col_r:
@@ -686,8 +752,10 @@ def _render_reprocess_panel(scenes: list[OutputScene], namespace: str) -> None:
                     st.rerun()
 
 
-def _accept_diff(scenes: list[OutputScene], pos: int) -> None:
+def _accept_diff(scenes: list[OutputScene], pos: int, namespace: str = "") -> None:
     diff = _PENDING.pop(pos)
+    if diff.get("namespace") != namespace:
+        return
     idx = diff["index"]
     if not (0 <= idx < len(scenes)) or not diff["new_positive"]:
         return

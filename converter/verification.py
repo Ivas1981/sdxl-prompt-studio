@@ -28,6 +28,7 @@ def verify_scene(
     world: str = "",
     require_role: bool = False,
     require_world: bool = False,
+    used_exposure_areas: Optional[list[str] | set[str]] = None,
 ) -> RuleViolations:
     """Thin wrapper over `rules.verify_scene`.
 
@@ -49,6 +50,7 @@ def verify_scene(
         world=world,
         require_role=require_role,
         require_world=require_world,
+        used_exposure_areas=used_exposure_areas,
     )
 
 

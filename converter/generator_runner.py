@@ -72,6 +72,8 @@ MAX_ATTEMPTS = 3
 _executor = ThreadPoolExecutor(max_workers=1)
 _lock = threading.Lock()
 _stop_event = threading.Event()
+_generation = 0
+RESET_TIMEOUT = 5.0
 
 _PLACE_FOCUS_OPTIONS = [
     ("a photo studio with seamless backdrops, midday", "soft diffused light from a large front window"),
@@ -300,12 +302,42 @@ def request_stop() -> None:
     _stop_event.set()
 
 
-def reset() -> None:
-    global _state, _future
+def reset(timeout: float = RESET_TIMEOUT) -> bool:
+    """Stop the previous worker before starting a clean state.
+
+    The old implementation replaced `_state`/`_future` and cleared the stop
+    event while the worker was still running in the single-thread executor:
+    the stale worker kept writing into the new state and the next run queued
+    behind it. Now the stop flag is set, the future is cancelled/awaited (up to
+    `timeout`), and only a worker that actually finished is discarded. When the
+    timeout expires the old state is kept visible and its stop flag stays set so
+    a new run cannot be queued behind a stuck one.
+    """
+    global _state, _future, _generation
     with _lock:
-        _state = GeneratorState()
-        _future = None
-    _stop_event.clear()
+        old_future = _future
+        old_state = _state
+
+    _stop_event.set()
+    if old_future is not None and not old_future.done():
+        old_future.cancel()
+        try:
+            old_future.result(timeout=timeout)
+        except Exception:
+            pass
+
+    finished = old_future is None or old_future.done()
+    with _lock:
+        if finished:
+            _generation += 1
+            _state = GeneratorState()
+            _future = None
+        else:
+            _state = old_state
+            _future = old_future
+    if finished:
+        _stop_event.clear()
+    return finished
 
 
 def clear_stop() -> None:
@@ -338,11 +370,12 @@ def start_conversion(
     fresh run (`continue_file=False`) truncates the file first. With `continue_file=True`
     the existing output is kept and new scenes are written after it.
     """
-    global _state, _future
+    global _state, _future, _generation
 
     with _lock:
         if _state.running and not _state.done:
             return False
+        _generation += 1
         _state = GeneratorState(
             running=True,
             started=True,
@@ -543,7 +576,7 @@ def detect_interrupted_generation(output_name: str) -> Optional[dict]:
 
 
 def start_generation(config: GeneratorConfig, client) -> bool:
-    global _state, _future
+    global _state, _future, _generation
 
     if config.count < 1:
         logger.error(f"Generator count must be >= 1, got {config.count}")
@@ -556,6 +589,7 @@ def start_generation(config: GeneratorConfig, client) -> bool:
                 f"(scene {_state.processing}/{_state.total})"
             )
             return False
+        _generation += 1
         _state = GeneratorState(
             running=True,
             started=True,
@@ -958,8 +992,8 @@ def _generate_one_scene(
             )
         positive = ensure_role_in_positive(positive, slots.role)
         negative, _ = sanitize_negative(parsed.negative)
-        negative = repair_negative_specificity(negative, positive)
         negative = remove_negative_contradictions(negative, positive)
+        negative = repair_negative_specificity(negative, positive)
         slots.outfit = outfit_from_positive(positive)
         slots.exposure_area = exposure_area_from_positive(positive)
         slots.exposure_method = exposure_method_from_positive(positive)

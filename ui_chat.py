@@ -218,25 +218,28 @@ def _regenerate_last() -> None:
     msgs = st.session_state.chat_messages
     if not msgs or msgs[-1]["role"] != "assistant":
         return
-    msgs.pop()
 
     last_user = None
-    for message in reversed(msgs):
+    for message in reversed(msgs[:-1]):
         if message["role"] == "user":
             last_user = message["content"]
             break
-
     if last_user is None:
-        st.rerun()
         return
 
-    st.session_state.chat_stats = None
-    st.session_state.chat_rollback = len(msgs)
-    client = st.session_state.client
-    model = _resolve_model(client)
-    if not model:
+    # Resolve the model BEFORE popping: a missing model must leave the history
+    # untouched instead of losing the last reply for nothing.
+    client = st.session_state.get("client")
+    model = _resolve_model(client) if client is not None else None
+    if not client or not model:
         st.error("Модель не выбрана")
         return
+
+    popped = msgs.pop()
+    st.session_state["chat_regenerate_restore"] = popped
+    st.session_state["chat_regenerate_stats"] = st.session_state.get("chat_stats")
+    st.session_state.chat_stats = None
+    st.session_state.chat_rollback = len(msgs)
     _start_generation_job(client, model)
 
 
@@ -384,6 +387,8 @@ def _render_pending() -> None:
         st.warning("Модель не выбрана. Выберите её во вкладке «Настройки».")
         return
 
+    st.session_state["chat_regenerate_restore"] = None
+    st.session_state["chat_regenerate_stats"] = None
     st.session_state.chat_rollback = len(st.session_state.chat_messages) - 1
     _start_generation_job(client, model)
 
@@ -498,6 +503,9 @@ def _commit_finished_job() -> None:
     )
     st.session_state.chat_stats = stats
     _clear_job()
+    st.session_state.chat_rollback = None
+    st.session_state["chat_regenerate_restore"] = None
+    st.session_state["chat_regenerate_stats"] = None
     st.rerun()
 
 
@@ -518,16 +526,28 @@ def _clear_job() -> None:
 
 
 def _rollback_turn() -> None:
-    """Drop everything appended during the failed turn (assistant placeholder + user message).
+    """Restore the history to the state before the failed turn.
 
-    The length recorded when the turn started is the exact restore point, so a
-    failed regenerate loses nothing but that turn.
+    A normal turn appended a user message, so the recorded restore point drops
+    it. A failed regeneration had already popped the previous assistant reply:
+    that reply (and its stats) is put back instead, so the history is exactly
+    what it was and the trailing message is not an unanswered user turn that
+    would auto-restart generation.
     """
     msgs = st.session_state.chat_messages
     target = st.session_state.get("chat_rollback")
+    restore = st.session_state.get("chat_regenerate_restore")
+    restore_stats = st.session_state.get("chat_regenerate_stats")
     st.session_state.chat_rollback = None
+    st.session_state["chat_regenerate_restore"] = None
+    st.session_state["chat_regenerate_stats"] = None
 
-    if isinstance(target, int) and 0 <= target <= len(msgs):
+    if not (isinstance(target, int) and 0 <= target <= len(msgs)):
+        return
+    if restore is not None:
+        msgs[target:] = [restore]
+        st.session_state.chat_stats = restore_stats
+    else:
         del msgs[target:]
 
 

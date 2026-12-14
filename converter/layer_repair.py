@@ -288,6 +288,10 @@ def repair_positive_layers(
     profile = profile or {}
     avoid = profile.get("camera_terms_to_avoid") or None
     description = _remove_negative_leaks(strip_placeholder(positive or ""))
+    if not description.strip() or description.strip().lower() in {"{prompt}", "{prompt},"}:
+        # An empty answer must stay empty: fabricating gaze/spatial/shot/style
+        # layers here turned a failed LLM call into a synthetic valid scene.
+        return ""
     for term in avoid or []:
         if term.strip():
             description = re.sub(
@@ -295,6 +299,8 @@ def repair_positive_layers(
             )
     description = re.sub(r",\s*,+", ",", description).strip(" ,")
     description = normalize_positive_phrases(description)
+    if not description.strip():
+        return ""
 
     if not check_eye_contact(description):
         description = _insert_gaze(description)
@@ -472,10 +478,24 @@ def remove_negative_contradictions(negative: str, positive: str) -> str:
         kept = [t for t in kept if t.lower() not in nudity_tags]
 
     pos_low = (positive or "").lower()
+    base_low = {tag.lower() for tag in BASE_NEGATIVE}
+    # Scene-opposite tags added by ensure_negative_specificity. They are not
+    # contradictions even when the word also appears in the scene description
+    # ("fabric folds"): keeping them makes finalize_scene idempotent.
+    specificity_low = {"clothed", "fabric"}
     filtered = []
     for tag in kept:
+        # The base quality list is the floor: never drop `text` because the
+        # positive happens to contain `texture`.
+        if tag.lower() in base_low or tag.lower() in specificity_low:
+            filtered.append(tag)
+            continue
         words = [w for w in re.findall(r"[a-z]+", tag.lower()) if len(w) > 3]
-        if words and all(w in pos_low for w in words):
+        # Match whole words, not substrings: `clothed` must survive an
+        # `unclothed` positive and `text` must survive `texture`.
+        if words and all(
+            re.search(rf"\b{re.escape(w)}\b", pos_low) for w in words
+        ):
             continue
         filtered.append(tag)
     repaired, _ = sanitize_negative(", ".join(filtered))
@@ -704,6 +724,9 @@ def finalize_scene(
     """
     positive, _ = sanitize_positive(positive)
     negative, _ = sanitize_negative(negative)
+    if not positive.strip() or not strip_placeholder(positive).strip():
+        # A failed/empty answer must not be padded into a synthetic scene.
+        return "", ""
     positive = fix_exposure_anatomy(positive)
     positive = repair_positive_layers(
         positive,
@@ -711,6 +734,8 @@ def finalize_scene(
         used_exposure_areas=used_exposure_areas,
         used_exposure_methods=used_exposure_methods,
     )
-    negative = ensure_negative_specificity(negative, positive)
+    if not positive.strip():
+        return "", ""
     negative = remove_negative_contradictions(negative, positive)
+    negative = ensure_negative_specificity(negative, positive)
     return positive, negative

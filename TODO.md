@@ -86,50 +86,50 @@
 
 ## 2. Этап 1 — P0: критические баги (1.1–1.8)
 
-- [ ] **1.1. Редактор: `_reprocess_worker`**
+- [x] **1.1. Редактор: `_reprocess_worker`**
   - файлы: `ui_editor.py`
   - `get_profile(job["profile"])` для `finalize_scene` (dict), строку оставить для `build_system_prompt`;
   - весь цикл воркера в `try/except/finally`, сброс `_JOB["running"]=False`, запись `_JOB["error"]`;
   - тест: worker с fake-клиентом → нет `AttributeError`, `running=False`, дифф создаётся.
 
-- [ ] **1.2. Чат: регенерация**
+- [x] **1.2. Чат: регенерация**
   - файлы: `ui_chat.py`
   - сохранять popped assistant и rollback target до pop;
   - при ошибке восстанавливать ответ и историю; подавлять авто-рестарт `_render_pending` после неудачной регенерации;
   - проверять модель до pop;
   - тест: ошибка регенерации → история не меняется, автозапуска нет.
 
-- [ ] **1.3. Конвертер: Exposure area**
+- [x] **1.3. Конвертер: Exposure area**
   - файлы: `converter/pipeline.py`, `converter/schema.py`, `converter/rules.py`
   - добавить `ViolationType.EXPOSURE_REPEAT` (или строковый флаг как в генераторе) и проверку повтора `exposure_areas` из ledger;
   - `_filter_reask_violations` фильтрует по `reask_exposure_area`; тумблер в UI реально работает;
   - тест: on → re-ask, off → сцена принимается.
 
-- [ ] **1.4. Negative: конфликт ремонтов**
+- [x] **1.4. Negative: конфликт ремонтов**
   - файлы: `converter/layer_repair.py`
   - сравнение по целым словам (`\b...\b`), не подстрока;
   - защита `BASE_NEGATIVE` от positive-фильтра;
   - порядок «сначала contradictions, потом specificity» (или не удалять добавленные `clothed/fabric`);
   - тесты: `text` при `texture`, `clothed` при `unclothed`, `fabric`; нет `negative_template`.
 
-- [ ] **1.5. `slots_from_name`**
+- [x] **1.5. `slots_from_name`**
   - файл: `converter/slot_dedup.py`
   - `place`/`action` для `len(parts) >= 2`;
   - тест: `0007_maid_kitchen` → place=kitchen, `is_complete()` True; continue-дедуп работает.
 
-- [ ] **1.6. Пустой ответ LLM**
+- [x] **1.6. Пустой ответ LLM**
   - файлы: `converter/layer_repair.py`, `converter/pipeline.py`
   - early-return `""` в `repair_positive_layers` при пустом описании; `finalize_scene` не фабрикует;
   - pipeline не принимает пустой refine как валидный;
   - тест: `repair_positive_layers("", profile) == ""`; пустой ответ не пишет синтетическую сцену.
 
-- [ ] **1.7. Сброс генератора**
+- [x] **1.7. Сброс генератора**
   - файл: `converter/generator_runner.py`
   - `reset()`: `request_stop()` → дождаться/отменить future (timeout) → новый state;
   - не очищать stop-event до завершения старого воркера; токен поколения;
   - тест: активный воркер + reset → старый future завершён/отменён, новый не в очереди.
 
-- [ ] **1.8. Глобальные `_JOB`/`_PENDING`**
+- [x] **1.8. Глобальные `_JOB`/`_PENDING`**
   - файлы: `ui_editor.py`, `README.md`
   - `_PENDING.clear()` и сброс `_JOB` при смене `editor_source`;
   - хранить `namespace` в diff и проверять при accept;
@@ -256,7 +256,7 @@
 4. P3 — JSONL/кэши/event loop, затем функции.
 
 **Definition of Done:**
-- [ ] Все существующие тесты + новые регрессионные зелёные; `ruff` без новых предупреждений.
+- [x] Все существующие тесты + новые регрессионные зелёные; `ruff` без новых предупреждений.
 - [ ] Нет падений/зависаний редактора и чата.
 - [ ] Пустой ответ не создаёт синтетических сцен.
 - [ ] `text` не удаляется из negative; `clothed/fabric` не конфликтуют с contradictions.
