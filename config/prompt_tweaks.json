@@ -1,0 +1,10 @@
+{
+  "_comment": "Эксперименты над промптом генератора. Каждый флаг по умолчанию = текущее поведение, поэтому откат = вернуть значение обратно. Файл читается в рантайме, для применения нужен только новый прогон. temperature: null = значение из UI, число = всегда такая температура, \"preset\" = температура пресета. Замеры 15.10 на gemma4-12b-uncensored-hauhaucs-1m (10 сцен): overlay_position=start + contract_line дали противоречий в negative 4->0 и держат слои на высоком уровне; layer_template/self_check_line/static_dynamic_split эффекта не дали и выключены.",
+  "temperature": null,
+  "repeat_penalty": null,
+  "overlay_position": "start",
+  "profile_contract_line": true,
+  "layer_template": false,
+  "self_check_line": false,
+  "static_dynamic_split": false
+}

@@ -1,0 +1,111 @@
+:root {
+  --sp-radius: 10px;
+  --sp-shadow: 0 2px 12px rgba(0, 0, 0, 0.25);
+}
+
+/* Metric tiles as cards */
+[data-testid="stMetric"] {
+  background: var(--secondary-background-color, #171a23);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: var(--sp-radius);
+  padding: 0.75rem 1rem;
+  box-shadow: var(--sp-shadow);
+}
+
+/* Buttons */
+.stButton > button {
+  border-radius: var(--sp-radius);
+  font-weight: 600;
+}
+
+/* Status badges */
+.sp-badge {
+  display: inline-block;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.sp-badge.ok {
+  background: rgba(62, 207, 142, 0.15);
+  color: #3ecf8e;
+}
+.sp-badge.warn {
+  background: rgba(245, 166, 35, 0.15);
+  color: #f5a623;
+}
+.sp-badge.err {
+  background: rgba(255, 92, 92, 0.15);
+  color: #ff5c5c;
+}
+
+/* Page header */
+.sp-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.5rem;
+}
+.sp-header h1 {
+  margin: 0;
+  font-size: 1.6rem;
+}
+.sp-header .sp-sub {
+  color: var(--muted, #9aa3b2);
+  font-size: 0.9rem;
+}
+
+/* Sidebar spacing */
+section[data-testid="stSidebar"] .sp-header h1 {
+  font-size: 1.25rem;
+}
+
+/* Page width and cards */
+.block-container {
+  max-width: 1400px;
+}
+
+[data-testid="stVerticalBlockBorderWrapper"] > div {
+  border-radius: var(--sp-radius);
+}
+
+[data-testid="stExpander"] {
+  border-radius: var(--sp-radius);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+[data-testid="stDataFrame"] {
+  border-radius: var(--sp-radius);
+}
+
+/* Sidebar width */
+section[data-testid="stSidebar"] {
+  min-width: 280px;
+}
+
+/* Keyboard focus */
+:focus-visible {
+  outline: 2px solid var(--primary-color, #4f8cff);
+  outline-offset: 2px;
+}
+
+/* Responsive: narrow screens */
+@media (max-width: 900px) {
+  .block-container {
+    max-width: 100%;
+    padding-left: 1rem;
+    padding-right: 1rem;
+  }
+  .sp-header h1 {
+    font-size: 1.3rem;
+  }
+  section[data-testid="stSidebar"] {
+    min-width: 0;
+  }
+}
+
+/* Slightly larger click targets for icon buttons */
+.stButton > button {
+  min-height: 2.2rem;
+}

@@ -1,0 +1,57 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+env/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local credentials
+config.json
+config.local.json
+.env
+*.env
+
+# Generated data
+outputs/
+logs/
+*.log
+generated*.json
+*.slots.json
+*.tmp
+*.bak
+
+# Local-only inputs and internal documents
+Test/
+Docs/
+docs/
+spec/
+.kilo/
+
+# Internal audit / planning notes (contain machine-specific data)
+audit.md
+audit1.md
+fix_plan.md
+fix_plan2.md
+1791786527321-prompt-doctor-converter-plan.md
+
+# Models and large binaries
+models/
+*.gguf
+*.safetensors
+*.bin
+*.pt
+*.onnx
+
+# Backups
+backup_*/

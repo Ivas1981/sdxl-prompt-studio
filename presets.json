@@ -1,0 +1,296 @@
+[
+  {
+    "id": "qwen-instruct",
+    "name": "Qwen Instruct",
+    "description": "Qwen 2.5/3.x/3.5/3.8 Instruct (7B-9B)",
+    "match_patterns": ["qwen2", "qwen3", "qwen2.5", "qwen-2.5", "qwen3.5", "qwen-3.5", "qwen-2", "qwen-3", "qwen35moe"],
+    "exclude_patterns": ["vl", "vision"],
+    "min_params_b": 7,
+    "load_params": {
+      "context_length": 8192,
+      "flash_attention": true,
+      "offload_kv_cache_to_gpu": true
+    },
+    "sampling_params": {
+      "temperature": 0.5,
+      "top_p": 0.8,
+      "top_k": 20,
+      "repeat_penalty": 1.05,
+      "presence_penalty": 0.3,
+      "max_tokens": 2048
+    },
+    "reasoning": "off",
+    "supports_structured_output": true
+  },
+  {
+    "id": "qwen-vl",
+    "name": "Qwen VL",
+    "description": "Qwen 2.5-vl, Qwen 3-vl, Qwen 3.5-vl",
+    "match_patterns": ["qwen2-vl", "qwen2.5-vl", "qwen2.5vl", "qwen2vl", "qwen3-vl", "qwen3.5-vl", "qwen3.5vl", "qwen3vl", "qwen-vision"],
+    "exclude_patterns": [],
+    "min_params_b": 7,
+    "load_params": {
+      "context_length": 8192,
+      "flash_attention": true,
+      "offload_kv_cache_to_gpu": true
+    },
+    "sampling_params": {
+      "temperature": 0.5,
+      "top_p": 0.8,
+      "top_k": 20,
+      "repeat_penalty": 1.05,
+      "presence_penalty": 0.0,
+      "max_tokens": 2048
+    },
+    "reasoning": "off",
+    "supports_structured_output": true
+  },
+  {
+    "id": "qwen-small",
+    "name": "Qwen Small",
+    "description": "Qwen 3/3.5 4B, ling-3.0-tiny (fallback mode)",
+    "match_patterns": ["qwen3-4b", "qwen3.5-4b", "qwen-3-4b", "qwen-3.5-4b", "qwen-4b", "qwen2", "qwen3", "ling-3.0-tiny"],
+    "exclude_patterns": [],
+    "min_params_b": 4,
+    "load_params": {
+      "context_length": 4096,
+      "flash_attention": false,
+      "offload_kv_cache_to_gpu": true
+    },
+    "sampling_params": {
+      "temperature": 0.4,
+      "top_p": 0.8,
+      "top_k": 20,
+      "repeat_penalty": 1.05,
+      "presence_penalty": 0.2,
+      "max_tokens": 2048
+    },
+    "reasoning": "off",
+    "supports_structured_output": false
+  },
+  {
+    "id": "gemma-dense",
+    "name": "Gemma Dense",
+    "description": "Gemma 3 12B Instruct / Gemma4-12B",
+    "match_patterns": ["gemma", "gemma3", "gemma4"],
+    "exclude_patterns": ["thinking"],
+    "min_params_b": 12,
+    "load_params": {
+      "context_length": 8192,
+      "flash_attention": true,
+      "offload_kv_cache_to_gpu": true
+    },
+    "sampling_params": {
+      "temperature": 0.6,
+      "top_p": 0.95,
+      "top_k": 64,
+      "repeat_penalty": 1.0,
+      "presence_penalty": 0.0,
+      "max_tokens": 2048
+    },
+    "reasoning": "off",
+    "supports_structured_output": true
+  },
+  {
+    "id": "gemma-small",
+    "name": "Gemma Small",
+    "description": "Gemma 3 4B Instruct (small dense)",
+    "match_patterns": ["gemma", "gemma3", "gemma4"],
+    "exclude_patterns": ["thinking", "e4b", "moe"],
+    "min_params_b": 4,
+    "load_params": {
+      "context_length": 8192,
+      "flash_attention": true,
+      "offload_kv_cache_to_gpu": true
+    },
+    "sampling_params": {
+      "temperature": 0.6,
+      "top_p": 0.95,
+      "top_k": 64,
+      "repeat_penalty": 1.0,
+      "presence_penalty": 0.0,
+      "max_tokens": 2048
+    },
+    "reasoning": "off",
+    "supports_structured_output": true
+  },
+  {
+    "id": "gemma-thinking",
+    "name": "Gemma Thinking",
+    "description": "Gemma 3/4 12B Thinking",
+    "match_patterns": ["gemma", "thinking", "gemma3", "gemma4"],
+    "min_params_b": 12,
+    "load_params": {
+      "context_length": 8192,
+      "flash_attention": true,
+      "offload_kv_cache_to_gpu": true
+    },
+    "sampling_params": {
+      "temperature": 0.6,
+      "top_p": 0.95,
+      "top_k": 64,
+      "repeat_penalty": 1.0,
+      "presence_penalty": 0.0,
+      "max_tokens": 8192
+    },
+    "reasoning": "low",
+    "supports_structured_output": true
+  },
+  {
+    "id": "mistral-nemo",
+    "name": "Mistral NeMo",
+    "description": "Mistral NeMo 12B Instruct (general)",
+    "match_patterns": ["mistral-nemo", "nemo"],
+    "exclude_patterns": [],
+    "min_params_b": 7,
+    "load_params": {
+      "context_length": 8192,
+      "flash_attention": true,
+      "offload_kv_cache_to_gpu": true
+    },
+    "sampling_params": {
+      "temperature": 0.7,
+      "top_p": 0.9,
+      "top_k": 40,
+      "repeat_penalty": 1.05,
+      "presence_penalty": 0.0,
+      "max_tokens": 2048
+    },
+    "reasoning": "off",
+    "supports_structured_output": false
+  },
+  {
+    "id": "ministral-instruct",
+    "name": "Ministral Instruct",
+    "description": "Ministral 3 8B/14B Instruct",
+    "match_patterns": ["ministral", "ministral3", "ministral-3", "mistral"],
+    "exclude_patterns": ["reasoning"],
+    "min_params_b": 8,
+    "load_params": {
+      "context_length": 8192,
+      "flash_attention": true,
+      "offload_kv_cache_to_gpu": true
+    },
+    "sampling_params": {
+      "temperature": 0.2,
+      "top_p": 1.0,
+      "top_k": 40,
+      "repeat_penalty": 1.0,
+      "presence_penalty": 0.0,
+      "max_tokens": 2048
+    },
+    "reasoning": "off",
+    "supports_structured_output": true
+  },
+  {
+    "id": "ministral-reasoning-14b",
+    "name": "Ministral 14B Reasoning",
+    "description": "Ministral 3 14B Reasoning",
+    "match_patterns": ["ministral", "ministral3", "ministral-3", "reasoning"],
+    "min_params_b": 14,
+    "load_params": {
+      "context_length": 8192,
+      "flash_attention": true,
+      "offload_kv_cache_to_gpu": true
+    },
+    "sampling_params": {
+      "temperature": 0.7,
+      "top_p": 0.95,
+      "top_k": 40,
+      "repeat_penalty": 1.0,
+      "presence_penalty": 0.0,
+      "max_tokens": 8192
+    },
+    "reasoning": "low",
+    "supports_structured_output": true
+  },
+  {
+    "id": "ministral-reasoning",
+    "name": "Ministral 8B Reasoning",
+    "description": "Ministral 3 8B Reasoning",
+    "match_patterns": ["ministral", "ministral3", "ministral-3", "reasoning"],
+    "min_params_b": 8,
+    "load_params": {
+      "context_length": 8192,
+      "flash_attention": true,
+      "offload_kv_cache_to_gpu": true
+    },
+    "sampling_params": {
+      "temperature": 0.5,
+      "top_p": 0.95,
+      "top_k": 40,
+      "repeat_penalty": 1.0,
+      "presence_penalty": 0.0,
+      "max_tokens": 8192
+    },
+    "reasoning": "low",
+    "supports_structured_output": true
+  },
+  {
+    "id": "llama-vl",
+    "name": "Llama VL",
+    "description": "Llama JoyCaption / Llama 3.x VL",
+    "match_patterns": ["llama", "joycaption"],
+    "min_params_b": 3,
+    "load_params": {
+      "context_length": 4096,
+      "flash_attention": true,
+      "offload_kv_cache_to_gpu": true
+    },
+    "sampling_params": {
+      "temperature": 0.5,
+      "top_p": 0.9,
+      "top_k": 40,
+      "repeat_penalty": 1.05,
+      "presence_penalty": 0.0,
+      "max_tokens": 2048
+    },
+    "reasoning": "off",
+    "supports_structured_output": false
+  },
+  {
+    "id": "hybrid-moe",
+    "name": "Hybrid MoE",
+    "description": "Hy-MT2 30B A3B (translation model)",
+    "match_patterns": ["hy-mt2", "moe"],
+    "min_params_b": 30,
+    "load_params": {
+      "context_length": 4096,
+      "flash_attention": true,
+      "offload_kv_cache_to_gpu": true
+    },
+    "sampling_params": {
+      "temperature": 0.5,
+      "top_p": 1.0,
+      "top_k": 40,
+      "repeat_penalty": 1.0,
+      "presence_penalty": 0.0,
+      "max_tokens": 2048
+    },
+    "reasoning": "off",
+    "supports_structured_output": true
+  },
+  {
+    "id": "generic",
+    "name": "Generic Instruct",
+    "description": "Generic fallback for unknown models",
+    "match_patterns": [],
+    "exclude_patterns": [],
+    "min_params_b": 0,
+    "load_params": {
+      "context_length": 4096,
+      "flash_attention": false,
+      "offload_kv_cache_to_gpu": true
+    },
+    "sampling_params": {
+      "temperature": 0.5,
+      "top_p": 0.9,
+      "top_k": 40,
+      "repeat_penalty": 1.05,
+      "presence_penalty": 0.0,
+      "max_tokens": 2048
+    },
+    "reasoning": "off",
+    "supports_structured_output": true
+  }
+]

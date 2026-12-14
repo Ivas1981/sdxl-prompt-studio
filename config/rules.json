@@ -1,0 +1,67 @@
+{
+  "_comment": "Правила валидации промптов. Редактируйте — изменения применяются при следующем запуске. Удалите файл, чтобы вернуть встроенные значения. positive_min_chars/positive_max_chars считают длину описания БЕЗ префикса '{prompt}, '. layer_check_mode: soft | retry_once | strict — как обрабатывать отсутствие слоёв spatial/shot/style (по умолчанию soft: показать в отчёте, но не отклонять сцену).",
+  "banned_words": [
+    "young",
+    "teen",
+    "asian",
+    "european",
+    "african",
+    "caucasian",
+    "latino"
+  ],
+  "banned_abstractions": [
+    "atmospheric",
+    "mysterious",
+    "ethereal",
+    "cinematic mood",
+    "neon lighting"
+  ],
+  "negative_filler": [
+    "masterpiece",
+    "best quality",
+    "ultra detailed",
+    "highly detailed",
+    "8k",
+    "16k",
+    "hdr",
+    "absurdres",
+    "beautiful",
+    "amazing",
+    "stunning",
+    "gorgeous",
+    "elegant",
+    "graceful",
+    "cartoonish",
+    "dramatic lighting"
+  ],
+  "base_negative": [
+    "lowres",
+    "blurry",
+    "bad anatomy",
+    "watermark",
+    "text",
+    "signature",
+    "worst quality",
+    "deformed"
+  ],
+  "limits": {
+    "positive_min_chars": 300,
+    "positive_max_chars": 600,
+    "negative_min_tags": 8,
+    "negative_max_tags": 20
+  },
+  "eye_contact_patterns": [
+    "eye\\s*contact",
+    "look\\s*into\\s*camera",
+    "looking\\s*at\\s*camera",
+    "looking\\s*at\\s*viewer",
+    "looking\\s*directly\\s*at\\s*viewer",
+    "looking\\s*toward\\s*viewer",
+    "direct\\s*eye\\s*contact",
+    "gaze\\s*direct",
+    "gaze\\s*(?:fixed\\s*)?(?:on|at)\\s*(?:the\\s*)?(?:camera|viewer)"
+  ],
+  "name_pattern": "^\\d{3,4}_[a-z0-9_]+$",
+  "layer_check_mode": "soft",
+  "max_reask_attempts": 2
+}

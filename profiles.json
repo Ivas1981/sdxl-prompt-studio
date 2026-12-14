@@ -1,0 +1,60 @@
+[
+  {
+    "id": "sdxl_base",
+    "name": "SDXL Base",
+    "description": "Natural language description style",
+    "positive_structure": "layered",
+    "system_overlay": "STYLE: natural descriptive language.\nDescribe the scene in plain visual English. Emphasise textures, surfaces, materials, perspective and spatial arrangement.\nPrefer concrete nouns and visible properties over photographic jargon.\nKeep ONE style and avoid mixing photography terms with painterly words.\nCamera layer: use shot type only if needed (medium shot, wide shot, close-up). Avoid lens/aperture/ISO jargon unless the scene is explicitly photographic.",
+    "compact_overlay": "STYLE: natural descriptive English; textures, surfaces, materials, perspective. Shot type only; avoid lens/aperture/ISO jargon. One style.",
+    "camera_terms_to_avoid": [
+      "lens",
+      "f/",
+      "aperture",
+      "ISO",
+      "depth of field",
+      "bokeh"
+    ]
+  },
+  {
+    "id": "photoreal",
+    "name": "Photoreal",
+    "description": "Photography-realism style (default)",
+    "positive_structure": "layered",
+    "system_overlay": "STYLE: professional photorealistic photography.\nUse full photography terminology: camera body, lens focal length, aperture, shot type, camera angle, depth of field, lighting setup.\nDescribe it as a controlled photo shoot with realistic skin texture and natural pores.\nKeep ONE photographic style. Do not add anime, oil painting, or 3d render words.",
+    "compact_overlay": "STYLE: professional photorealistic photography. Use camera, lens, aperture, shot type and lighting setup; realistic skin texture; one photographic style only.",
+    "camera_terms_to_avoid": []
+  },
+  {
+    "id": "anime_booru",
+    "name": "Anime Booru",
+    "description": "Danbooru-style tag format",
+    "positive_structure": "booru_tags",
+    "system_overlay": "STYLE: Danbooru / booru tag vocabulary.\nDo NOT write natural-language sentences. Write a single comma-separated tag stream, most important tags first.\nUse booru conventions: solo, upper_body, full_body, standing, sitting, looking_at_viewer, from_side, in_foreground, outdoors, cherry_blossoms, anime illustration, cinematic lighting.\nDo NOT describe the subject identity (count, hair colour, eye colour, body type) — that comes from the {prompt} placeholder, so those tags are redundant and fail validation.\nExpress relationships and space as tags: from_side, from_behind, in_foreground, in_background.\nKeep ONE anime/booru style. Do not mix photographic jargon with booru tags.",
+    "compact_overlay": "STYLE: Danbooru/booru tag stream, comma-separated, no sentences. Use tags such as solo, upper_body, full_body, looking_at_viewer, in_foreground, from_side, anime_illustration. No identity tags. One anime style.",
+    "camera_terms_to_avoid": [
+      "lens",
+      "f/",
+      "aperture",
+      "depth of field",
+      "photorealistic"
+    ]
+  },
+  {
+    "id": "hybrid",
+    "name": "Hybrid",
+    "description": "Mixed photography and stylized elements",
+    "positive_structure": "hybrid",
+    "system_overlay": "STYLE: blend photographic realism with a single stylised treatment.\nUse descriptive sentences for subject and environment, plus photographic camera and lighting terms.\nState the stylisation explicitly once (e.g. painterly colour grading, stylised film grain) instead of listing several art styles.\nKeep ONE blended style. Do not stack unrelated art styles.",
+    "compact_overlay": "STYLE: blend photographic realism with ONE stylised treatment. Use descriptive sentences plus camera/lighting terms; state the stylisation once.",
+    "camera_terms_to_avoid": []
+  },
+  {
+    "id": "nsfw",
+    "name": "NSFW / Exposure",
+    "description": "Exposure-motivated scenes, layered photography format",
+    "positive_structure": "layered",
+    "system_overlay": "ADDITIONAL RULE — LOGIC OF EXPOSURE (MANDATORY):\nEvery scene contains a visible, context-motivated exposure of one intimate area: breasts, buttocks, pubic area/vulva/vagina, anus, or full nudity. A fully dressed scene fails; exposure is required, not optional.\nPartial exposure is the default. Full nudity is the exception, only when the action already implies it (shower, undressing, beach, bedroom). Do not default to bare breasts or full nudity.\nMild displacement is not enough: a rolled sleeve, an undone button, collarbone, upper chest, shoulder, midriff or thigh alone are NOT exposure.\nChoose a method family different from the previous two scenes:\n1 fastened open — unbuttoned, unzipped, half-open, open front;\n2 strap/neckline — slipped strap, pulled-down neckline, bra aside, off-shoulder;\n3 hem/waistband — ridden up, rolled down, lowered, hiked up;\n4 fabric — pulled/held aside, torn, wet/clinging, sheer, lace;\n5 pose — bending over, kneeling, sitting with legs apart, lying back, reaching up;\n6 removed — towel/sheet slipping, garment off, no underwear.\nName the everyday cause in the same phrase as the displacement: \"the unbuttoned shirt falls open as she bends over the desk\". If the action does not imply exposure, choose an action that does. Never soften or cover an exposure; do not add, restore or invent clothing to hide it. If you name several areas, all of them count as used for rotation.\nUse the layered photographic structure and ONE style.",
+    "compact_overlay": "LOGIC OF EXPOSURE (MANDATORY):\nEvery scene exposes one intimate area: breasts, buttocks, pubic area, vulva/vagina, anus, or full nudity. Exposure is required, not optional. Collarbone, upper chest, shoulder, midriff and thigh alone do not count. Partial exposure is the default; full nudity only when the action implies it (shower, undressing, beach, bedroom). Do not default to bare breasts or full nudity.\nUse a method family different from the previous two scenes:\n1 fastened open (unbuttoned, unzipped, half-open);\n2 strap/neckline (slipped strap, pulled-down neckline, bra aside);\n3 hem/waistband (ridden up, rolled down, lowered);\n4 fabric (pulled/held aside, torn, wet/clinging, sheer, lace);\n5 pose (bending, kneeling, sitting with legs apart, lying back, reaching up);\n6 removed (towel/sheet slipping, garment off, no underwear).\nName the everyday cause in the same phrase. If the action does not imply exposure, choose one that does. Random exposure is allowed. Never cover or soften an exposure. Several named areas count as all used. Keep ONE style and the layered structure.",
+    "camera_terms_to_avoid": []
+  }
+]

@@ -1,0 +1,8 @@
+# streamlit>=1.49: st.fragment(run_every=...) и width="stretch" в st.dataframe
+streamlit>=1.49.0
+openai>=1.10.0
+httpx>=0.24.0
+pydantic>=2.5.0
+loguru>=0.7.0
+
+# Development: python -m pip install -r requirements-dev.txt
