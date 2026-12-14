@@ -49,7 +49,7 @@ def get_output_filename(base_name: str) -> str:
 def max_scene_number(names: list[str]) -> int:
     numbers = []
     for name in names:
-        match = re.match(r"^(\d{3,4})_", name or "")
+        match = re.match(r"^(\d+)_", name or "")
         if match:
             numbers.append(int(match.group(1)))
     return max(numbers) if numbers else 0
@@ -87,7 +87,20 @@ def _atomic_write_text(path: Path, text: str) -> None:
         raise
 
 
-def _read_output(path: Path, strict: bool = False) -> list:
+JOURNAL_COMPACT_EVERY = 20
+META_SCHEMA_VERSION = 1
+
+
+def _journal_path(path: Path) -> Path:
+    return path.with_name(path.name + ".journal.jsonl")
+
+
+def _meta_path(path: Path) -> Path:
+    return path.with_name(path.name + ".meta.json")
+
+
+def _read_base(path: Path, strict: bool = False) -> list:
+    """Read only the compacted JSON base file (without the journal)."""
     if not path.exists():
         return []
     try:
@@ -105,9 +118,106 @@ def _read_output(path: Path, strict: bool = False) -> list:
         return []
 
 
+def _read_journal(path: Path, strict: bool = False) -> list:
+    journal = _journal_path(path)
+    if not journal.exists():
+        return []
+    try:
+        if path.exists() and path.stat().st_mtime_ns > journal.stat().st_mtime_ns:
+            # The base was replaced/edited after the journal was written
+            # (e.g. manual edit or write_output); stale entries are ignored.
+            return []
+        raw = journal.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    entries: list = []
+    lines = [line for line in raw.splitlines() if line.strip()]
+    for i, line in enumerate(lines):
+        try:
+            obj = json.loads(line)
+        except Exception as exc:
+            is_last_partial = i == len(lines) - 1 and not raw.endswith("\n")
+            if is_last_partial:
+                break
+            if strict:
+                raise OutputCorruptionError(
+                    f"{journal} has an invalid JSONL line: {exc}"
+                ) from exc
+            continue
+        if isinstance(obj, dict):
+            entries.append(obj)
+    return entries
+
+
+def _read_output(path: Path, strict: bool = False) -> list:
+    if not path.exists():
+        return []
+    base = _read_base(path, strict=strict)
+    return base + _read_journal(path, strict=strict)
+
+
 def read_output(path: str | Path, strict: bool = False) -> list:
     """Public wrapper around the tolerant/strict output reader."""
     return _read_output(Path(path), strict=strict)
+
+
+def _meta_entry(scene: OutputScene | dict) -> dict:
+    if isinstance(scene, OutputScene):
+        name = scene.name
+        source = scene._source
+        failed = bool(scene.failed_checks)
+    elif isinstance(scene, dict):
+        name = scene.get("name", "")
+        source = scene.get("_source") or scene.get("source")
+        failed = bool(scene.get("failed_checks", False))
+    else:
+        name, source, failed = "", None, False
+    return {
+        "name": name,
+        "_source": source if isinstance(source, dict) else {},
+        "failed_checks": failed,
+    }
+
+
+def _write_meta(path: Path, entries: list[dict]) -> None:
+    payload = {
+        "schema_version": META_SCHEMA_VERSION,
+        "output": path.name,
+        "count": len(entries),
+        "scenes": entries,
+    }
+    _atomic_write_text(
+        _meta_path(path),
+        json.dumps(payload, indent=2, ensure_ascii=False),
+    )
+
+
+def read_scene_meta(path: str | Path) -> dict:
+    """Read the sidecar that preserves `_source`/`failed_checks` across restarts."""
+    meta = _meta_path(Path(path))
+    if not meta.exists():
+        return {}
+    try:
+        data = json.loads(meta.read_text(encoding="utf-8-sig"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if isinstance(data, dict):
+        data.setdefault("schema_version", 0)
+        data.setdefault("scenes", [])
+        return data
+    return {}
+
+
+def _append_meta(path: Path, scene: OutputScene | dict) -> None:
+    if not (
+        (isinstance(scene, OutputScene) and (scene._source or scene.failed_checks))
+        or (isinstance(scene, dict) and (scene.get("_source") or scene.get("failed_checks")))
+    ):
+        return
+    data = read_scene_meta(path)
+    entries = list(data.get("scenes") or [])
+    entries.append(_meta_entry(scene))
+    _write_meta(path, entries)
 
 
 def _progress_path() -> Path:
@@ -262,6 +372,8 @@ def reset_output(output_name: str) -> str:
     """Create or truncate an output file atomically. Returns its path."""
     path = get_output_path(output_name)
     _atomic_write_text(path, json.dumps([], indent=2, ensure_ascii=False))
+    _journal_path(path).unlink(missing_ok=True)
+    _meta_path(path).unlink(missing_ok=True)
     return str(path)
 
 
@@ -286,6 +398,10 @@ def write_output(
         base_path,
         json.dumps(data, indent=2, ensure_ascii=False),
     )
+    _journal_path(base_path).unlink(missing_ok=True)
+    entries = list(read_scene_meta(base_path).get("scenes") or []) if append else []
+    entries.extend(_meta_entry(scene) for scene in scenes)
+    _write_meta(base_path, entries)
     return str(base_path)
 
 
@@ -302,22 +418,62 @@ def _cache_put(key: str, value: tuple) -> None:
 
 
 def append_scene_to_output(scene: OutputScene | dict, output_path: str) -> None:
+    """Append one scene using a JSONL journal plus periodic compaction.
+
+    Rewriting the whole JSON file per scene was O(n^2) I/O (and re-serialized
+    every prior prompt). Now the base JSON is compacted only at creation and
+    every JOURNAL_COMPACT_EVERY appended lines; readers merge the journal.
+    """
     path = Path(output_path)
     path.parent.mkdir(parents=True, exist_ok=True)
-
+    journal = _journal_path(path)
     key = str(path.resolve())
-    signature = (path.stat().st_mtime_ns, path.stat().st_size) if path.exists() else None
-    cached = _APPEND_CACHE.get(key)
 
-    if cached is not None and cached[0] == signature:
-        data = list(cached[1])
+    if not path.exists():
+        # Fresh (or externally deleted) output: a stale journal from the old
+        # file must not be merged into the new one.
+        journal.unlink(missing_ok=True)
+        data = [scene_to_dict(scene)]
+        _atomic_write_text(path, json.dumps(data, indent=2, ensure_ascii=False))
+        _cache_put(key, ((path.stat().st_mtime_ns, path.stat().st_size), data))
+        _append_meta(path, scene)
+        return
+
+    # Validate the base first: corrupted JSON must never be silently replaced.
+    base = _read_base(path, strict=True)
+    if journal.exists():
+        try:
+            if path.stat().st_mtime_ns > journal.stat().st_mtime_ns:
+                journal.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    line = json.dumps(scene_to_dict(scene), ensure_ascii=False) + "\n"
+    with open(journal, "a", encoding="utf-8") as handle:
+        handle.write(line)
+        handle.flush()
+        os.fsync(handle.fileno())
+
+    try:
+        lines = [
+            line for line in journal.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+    except OSError:
+        lines = []
+    if len(lines) >= JOURNAL_COMPACT_EVERY:
+        full = list(base)
+        for raw_line in lines:
+            try:
+                obj = json.loads(raw_line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(obj, dict):
+                full.append(obj)
+        _atomic_write_text(path, json.dumps(full, indent=2, ensure_ascii=False))
+        journal.unlink(missing_ok=True)
+        data = full
     else:
-        data = _read_output(path, strict=True)
-
-    data.append(scene_to_dict(scene))
-    _atomic_write_text(
-        path,
-        json.dumps(data, indent=2, ensure_ascii=False),
-    )
-
+        data = list(base)
     _cache_put(key, ((path.stat().st_mtime_ns, path.stat().st_size), data))
+    _append_meta(path, scene)

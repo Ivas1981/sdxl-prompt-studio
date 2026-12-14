@@ -366,7 +366,9 @@ class TestAppendNumbering:
                 "outputs/run.json",
             )
 
-        existing = json.loads(Path("outputs/run.json").read_text(encoding="utf-8"))
+        from converter.writer import read_output
+
+        existing = read_output("outputs/run.json")
 
         scenes = [
             InputScene(name="civitai_prompt_pos_1", prompt="p", negative_prompt=""),

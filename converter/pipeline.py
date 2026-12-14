@@ -101,7 +101,7 @@ def _drop_marker_leaks(text: str) -> str:
     for segment in (s.strip() for s in text.split(",")):
         if not segment:
             continue
-        if re.fullmatch(r"\d{3,4}_[a-z0-9_]+", segment):
+        if re.fullmatch(r"\d{3,}_[a-z0-9_]+", segment):
             continue
         if segment.count(" / ") >= 2:
             continue
@@ -229,11 +229,11 @@ def _resolve_name(
     if theme is None:
         if raw_name:
             if check_name_pattern(raw_name):
-                theme = re.sub(r"^\d{3,4}_", "", raw_name)
+                theme = re.sub(r"^\d+_", "", raw_name)
             else:
                 theme = normalize_name(raw_name)
         elif scene.name:
-            theme = re.sub(r"^\d{3,4}_", "", normalize_name(scene.name))
+            theme = re.sub(r"^\d+_", "", normalize_name(scene.name))
         if not theme:
             theme = "scene"
     theme = normalize_name(theme)
@@ -529,23 +529,22 @@ async def process_scenes(
             return set()
         return set().union(*exposure_scene_areas[-EXPOSURE_RECENT_WINDOW:])
 
-    if not outfits_used:
-        # Resume/continue must know the outfits already committed to this
-        # output file; otherwise the first new scene can repeat the last outfit.
-        for record in existing_records:
-            if not isinstance(record, dict):
-                continue
-            prompt = record.get("prompt") or record.get("positive") or ""
-            outfit = outfit_from_positive(prompt)
-            if outfit:
-                outfits_used.append(outfit)
-            areas = _exposure_areas_of(prompt)
-            if areas:
-                exposure_scene_areas.append(set(areas))
-            exposure_areas_used.extend(areas)
-            method = exposure_method_from_positive(prompt)
-            if method:
-                exposure_methods_used.append(method)
+    # Resume/continue must know the outfits already committed to this output
+    # file; otherwise the first new scene can repeat the last outfit.
+    for record in existing_records:
+        if not isinstance(record, dict):
+            continue
+        prompt = record.get("prompt") or record.get("positive") or ""
+        outfit = outfit_from_positive(prompt)
+        if outfit:
+            outfits_used.append(outfit)
+        areas = _exposure_areas_of(prompt)
+        if areas:
+            exposure_scene_areas.append(set(areas))
+        exposure_areas_used.extend(areas)
+        method = exposure_method_from_positive(prompt)
+        if method:
+            exposure_methods_used.append(method)
 
     if resume_index > 0:
         logger.info(f"Resuming from scene {resume_index}")

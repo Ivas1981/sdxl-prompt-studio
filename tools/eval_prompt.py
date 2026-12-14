@@ -67,6 +67,42 @@ NEG_CONTRADICTIONS = [
 ]
 
 
+def _safe_tag_part(value: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9._-]+", "_", str(value)).strip("_") or "x"
+
+
+def matrix_runs(
+    models_arg: str | None,
+    temps_arg: str | None,
+    base_model: str,
+    base_temp: float | None,
+) -> list[tuple[str, str]]:
+    """All (model, temperature) pairs for a comparison matrix run."""
+    models = [m.strip() for m in (models_arg or base_model).split(",") if m.strip()]
+    if temps_arg:
+        temps = [t.strip() for t in temps_arg.split(",") if t.strip()]
+    else:
+        temps = [str(base_temp if base_temp is not None else 0.2)]
+    return [(model, temp) for model in models for temp in temps]
+
+
+def strip_matrix_flags(argv: list[str]) -> list[str]:
+    """Remove --models/--temperatures (and their values) from a CLI argv."""
+    result: list[str] = []
+    skip_next = False
+    for token in argv:
+        if skip_next:
+            skip_next = False
+            continue
+        if token in {"--models", "--temperatures"}:
+            skip_next = True
+            continue
+        if token.startswith("--models=") or token.startswith("--temperatures="):
+            continue
+        result.append(token)
+    return result
+
+
 def load_config() -> dict:
     """Config with defaults: a fresh clone has no gitignored config.json."""
     from config_manager import DEFAULT_CONFIG
@@ -171,9 +207,9 @@ def main() -> int:
     parser.add_argument("--url", default=None, help="LM Studio URL (default: config.json)")
     parser.add_argument("--api-key", default=None, help="LM Studio API key (default: config.json)")
     parser.add_argument("--count", type=int, default=10)
-    parser.add_argument("--profile", default="nsfw")
-    parser.add_argument("--theme", default="Обычный рабочий день женщины (профессию и униформу придумай самостоятельно).")
-    parser.add_argument("--comment", default="В сцене должно присутствовать случайное частичное обнажение интимных частей тела.")
+    parser.add_argument("--profile", default="photoreal")
+    parser.add_argument("--theme", default="Обычный рабочий день")
+    parser.add_argument("--comment", default="")
     parser.add_argument("--tag", default="run")
     parser.add_argument("--temperature", type=float, default=None)
     parser.add_argument(
@@ -187,7 +223,42 @@ def main() -> int:
         action="store_true",
         help="rebuild the report from an existing outputs/eval_<tag>.json, no generation",
     )
+    parser.add_argument(
+        "--models",
+        default=None,
+        help="comma-separated model list for a comparison matrix (runs each as a subprocess)",
+    )
+    parser.add_argument(
+        "--temperatures",
+        default=None,
+        help="comma-separated temperatures for a comparison matrix",
+    )
     args = parser.parse_args()
+
+    if args.models or args.temperatures:
+        import subprocess
+
+        base_argv = strip_matrix_flags(sys.argv[1:])
+        for model, temp in matrix_runs(
+            args.models, args.temperatures, args.model, args.temperature
+        ):
+            tag = f"{args.tag}_{_safe_tag_part(model)}_{_safe_tag_part(temp)}"
+            cmd = [
+                sys.executable,
+                str(Path(__file__)),
+                *base_argv,
+                "--model",
+                model,
+                "--temperature",
+                temp,
+                "--tag",
+                tag,
+            ]
+            print(f"=== matrix: model={model} temperature={temp} tag={tag} ===")
+            code = subprocess.run(cmd).returncode
+            if code:
+                return code
+        return 0
 
     cfg = load_config()
     output_name = f"eval_{args.tag}.json"
@@ -210,7 +281,9 @@ def main() -> int:
         if not output.exists():
             print(f"no such file: {output}")
             return 4
-        scenes = json.loads(output.read_text(encoding="utf-8"))
+        from converter.writer import read_output
+
+        scenes = read_output(output, strict=True)
         rows = [scene_metrics(s) for s in scenes]
         state = get_state()
         report = {
@@ -302,7 +375,9 @@ def main() -> int:
     output = Path("outputs") / output_name
     scenes = []
     if output.exists():
-        scenes = json.loads(output.read_text(encoding="utf-8"))
+        from converter.writer import read_output
+
+        scenes = read_output(output, strict=False)
 
     rows = [scene_metrics(s) for s in scenes]
     report = {

@@ -4,8 +4,13 @@ from pathlib import Path
 
 import streamlit as st
 
-BUILD = "2026-11-16"
-THEME_CSS = (Path(__file__).parent / "assets" / "theme.css").read_text(encoding="utf-8")
+BUILD = "2026-12-14"
+try:
+    THEME_CSS = (Path(__file__).parent / "assets" / "theme.css").read_text(encoding="utf-8")
+except OSError:
+    # A missing assets/ directory (e.g. a trimmed deployment) must not break
+    # the whole app on import; Streamlit's default theme still applies.
+    THEME_CSS = ""
 
 
 def inject_theme() -> None:

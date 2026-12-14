@@ -1,5 +1,4 @@
 import asyncio
-import json
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -1155,7 +1154,9 @@ class TestGeneratorContinueNumbering:
             assert state.error is None, state.error
             assert state.generated == 1
 
-            data = json.loads(Path("outputs/generated.json").read_text(encoding="utf-8"))
+            from converter.writer import read_output
+
+            data = read_output("outputs/generated.json")
             assert len(data) == 11
             assert data[-1]["name"].startswith("0011_"), data[-1]["name"]
         finally:
@@ -1300,7 +1301,9 @@ class TestTwoPhaseConcurrency:
         assert "marker for the scene" in results[1].positive
         assert "marker for the scene" in results[2].positive
 
-        data = json.loads((Path("outputs") / "conc_test.json").read_text(encoding="utf-8"))
+        from converter.writer import read_output
+
+        data = read_output("outputs/conc_test.json")
         assert [d["name"] for d in data] == [r.name for r in results]
 
 

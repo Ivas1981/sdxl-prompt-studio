@@ -6,7 +6,6 @@ Pure UI logic, business logic in editor_logic.py
 import streamlit as st
 import json
 import threading
-import asyncio
 from pathlib import Path
 from typing import Optional
 
@@ -19,6 +18,7 @@ from converter.editor_logic import (
     MAX_UNDO,
     check_file,
     apply_safe_fixes,
+    dry_run_scenes,
     export_subset,
     to_raw_json,
     renumber_scenes,
@@ -37,12 +37,17 @@ _JOB: dict = {
     "error": None,
     "namespace": "",
     "token": 0,
+    "stop_event": None,
+    "stopped": False,
 }
 _PENDING: list[dict] = []
 
 
 def _reset_reprocess_state(namespace: str = "") -> None:
     """Invalidate the current reprocess job and drop diffs of the previous file."""
+    old_event = _JOB.get("stop_event")
+    if old_event is not None:
+        old_event.set()
     _PENDING.clear()
     _JOB.update(
         {
@@ -52,8 +57,19 @@ def _reset_reprocess_state(namespace: str = "") -> None:
             "error": None,
             "namespace": namespace,
             "token": int(_JOB.get("token", 0)) + 1,
+            "stop_event": None,
+            "stopped": False,
         }
     )
+
+
+def _request_reprocess_stop() -> bool:
+    """Ask the running reprocess worker to stop after the current scene."""
+    event = _JOB.get("stop_event")
+    if event is None:
+        return False
+    event.set()
+    return True
 
 
 def _load_scenes(data) -> tuple[list[OutputScene], list[str]]:
@@ -126,6 +142,8 @@ def _resolve_source() -> Optional[_Source]:
             for p in Path("outputs").glob("*.json")
             if p.name not in {PROGRESS_FILE, LEGACY_PROGRESS_FILE}
             and not p.name.endswith(".slots.json")
+            and not p.name.endswith(".meta.json")
+            and not p.name.endswith(".journal.jsonl")
             and not (p.name.startswith("eval_") and p.name.endswith(".report.json"))
         ),
         key=lambda p: p.stat().st_mtime,
@@ -160,12 +178,10 @@ def _resolve_source() -> Optional[_Source]:
 
 
 def _read_json(path: Path):
-    """Read a JSON file, tolerating a UTF-8 BOM.
+    """Read an output file including any un-compacted JSONL journal."""
+    from converter.writer import read_output
 
-    Files exported from Windows editors arrive with a BOM, and plain
-    `json.loads` rejects them outright.
-    """
-    return json.loads(path.read_text(encoding="utf-8-sig"))
+    return read_output(path, strict=True)
 
 
 def render_editor_ui():
@@ -206,8 +222,19 @@ def render_editor_ui():
         )
         st.caption(f"Файл: `{source.path or source.key}`")
         st.caption(f"Сцен: {len(scenes)}")
+        from converter.clip_tokens import count_tokens, SDXL_CHUNK_SIZE
+
+        total_tokens = sum(
+            count_tokens(s.positive) + count_tokens(s.negative) for s in scenes
+        )
+        total_chunks = sum(
+            max(1, (count_tokens(s.positive) + SDXL_CHUNK_SIZE - 1) // SDXL_CHUNK_SIZE)
+            for s in scenes
+        ) if scenes else 0
+        st.caption(f"CLIP-токенов ≈ {total_tokens}, чанков по 75 ≈ {total_chunks}")
     with right:
         _render_reprocess_panel(scenes, namespace)
+        _render_image_generation(scenes, namespace)
         if mode == "Таблица":
             _render_table_mode(scenes, namespace)
         else:
@@ -404,7 +431,7 @@ def _render_table_mode(scenes: list[OutputScene], namespace: str):
     if st.session_state.get("editor_dirty"):
         st.warning("Есть несохранённые изменения")
 
-    col1, col2, col3, col4, col5 = st.columns(5)
+    col1, col2, col3, col4, col5, col6 = st.columns(6)
     with col1:
         if st.button("🛠 Исправить все", key="editor_fix_all_btn"):
             _push_undo(scenes)
@@ -425,12 +452,26 @@ def _render_table_mode(scenes: list[OutputScene], namespace: str):
     with col3:
         if st.button("♻️ Переобработать выбранные", key="editor_reprocess_btn"):
             _start_reprocess(scenes, namespace)
+    with col6:
+        if st.button("🔍 Dry-run", key="editor_dry_run_btn"):
+            subset = [scenes[i] for i in selected] if selected else scenes
+            st.session_state["editor_dry_run"] = {
+                "namespace": namespace,
+                "rows": dry_run_scenes(subset),
+            }
     with col4:
         if st.button("💾 Сохранить", key="editor_save_btn"):
             path = st.session_state.get("editor_path")
             name = Path(path).stem if path else "editor_save.json"
             saved_path = write_output(scenes, name, collision_suffix=False)
             st.session_state.editor_path = saved_path
+            # The source key contains mtime_ns; point it at the freshly saved
+            # file so the next rerun does not treat our own save as a new file
+            # and wipe undo/selection.
+            saved = Path(saved_path)
+            new_key = f"file:{saved.name}:{saved.stat().st_mtime_ns}"
+            st.session_state.editor_source = new_key
+            _reset_reprocess_state(new_key)
             st.session_state.editor_dirty = False
             st.success(f"Сохранено в {saved_path}")
 
@@ -447,7 +488,21 @@ def _render_table_mode(scenes: list[OutputScene], namespace: str):
 
     safe_export = _safe_stem(export_name)
 
-    col_e1, col_e2 = st.columns(2)
+    dry = st.session_state.get("editor_dry_run")
+    if dry and dry.get("namespace") == namespace:
+        rows = dry.get("rows") or []
+        bad = [row for row in rows if row.get("blocking")]
+        st.caption(
+            f"Dry-run: проверено {len(rows)}, с блокирующими нарушениями {len(bad)}"
+        )
+        with st.expander("Результаты dry-run"):
+            for row in rows:
+                st.text(
+                    f"{row['index'] + 1}. {row['name']}: "
+                    f"blocking={row['blocking']} soft={row['soft']}"
+                )
+
+    col_e1, col_e2, col_e3, col_e4 = st.columns(4)
     with col_e1:
         if st.button("📥 Экспорт JSON", key="editor_export_btn"):
             subset = [scenes[i] for i in selected] if selected else scenes
@@ -466,6 +521,98 @@ def _render_table_mode(scenes: list[OutputScene], namespace: str):
                 "txt",
             )
             st.success(f"Экспорт в {path}")
+    with col_e3:
+        if st.button("📥 Экспорт CSV", key="editor_export_csv_btn"):
+            subset = [scenes[i] for i in selected] if selected else scenes
+            path = export_subset(
+                subset,
+                f"outputs/export_{safe_export}.csv",
+                "csv",
+            )
+            st.success(f"Экспорт в {path}")
+    with col_e4:
+        if st.button("📥 Только positive", key="editor_export_positive_btn"):
+            subset = [scenes[i] for i in selected] if selected else scenes
+            path = export_subset(
+                subset,
+                f"outputs/export_{safe_export}_positive.txt",
+                "positive",
+            )
+            st.success(f"Экспорт в {path}")
+
+
+def _render_image_generation(scenes: list[OutputScene], namespace: str) -> None:
+    """Optional Forge/A1111 or ComfyUI image generation for one scene."""
+    if not scenes:
+        return
+    with st.expander("🎨 Сгенерировать изображение (Forge/A1111 / ComfyUI)"):
+        from converter.image_backends import generate_automatic1111, generate_comfyui
+        from converter.subject_presets import load_presets
+
+        preset_data = load_presets()
+        preset_options = ["—"] + [p["id"] for p in preset_data.get("presets", [])]
+        preset_labels = {"—": "—"} | {
+            p["id"]: p.get("name", p["id"]) for p in preset_data.get("presets", [])
+        }
+        c1, c2, c3 = st.columns(3)
+        backend = c1.selectbox(
+            "Бэкенд",
+            ["Forge / A1111", "ComfyUI"],
+            key=f"{namespace}|img_backend",
+        )
+        url = c2.text_input(
+            "URL API",
+            value="http://127.0.0.1:7860",
+            key=f"{namespace}|img_url",
+        )
+        preset_id = c3.selectbox(
+            "Пресет субъекта",
+            preset_options,
+            format_func=lambda x: preset_labels.get(x, x),
+            key=f"{namespace}|img_preset",
+        )
+        scene_idx = st.selectbox(
+            "Сцена",
+            list(range(len(scenes))),
+            format_func=lambda i: f"{scenes[i].name}",
+            key=f"{namespace}|img_scene",
+        )
+        subject = st.text_input(
+            "Subject вместо {prompt}",
+            value="",
+            key=f"{namespace}|img_subject",
+        )
+        workflow_text = ""
+        if backend == "ComfyUI":
+            workflow_text = st.text_area(
+                "Workflow JSON (API format, с {{PROMPT}} / {{NEGATIVE}} / {{SEED}})",
+                value="",
+                height=160,
+                key=f"{namespace}|img_workflow",
+            )
+        if st.button("Сгенерировать", key=f"{namespace}|img_generate"):
+            scene = scenes[scene_idx]
+            if not subject.strip() and preset_id != "—":
+                preset = next(
+                    (p for p in preset_data.get("presets", []) if p["id"] == preset_id),
+                    None,
+                )
+                if preset:
+                    subject = preset.get("subject", "")
+            try:
+                if backend == "Forge / A1111":
+                    path = generate_automatic1111(
+                        url, scene.positive, scene.negative, subject=subject
+                    )
+                else:
+                    workflow = json.loads(workflow_text) if workflow_text.strip() else {}
+                    path = generate_comfyui(
+                        url, workflow, scene.positive, scene.negative, subject=subject
+                    )
+                st.success(f"Изображение сохранено: {path}")
+                st.image(path)
+            except Exception as exc:
+                st.error(f"Ошибка генерации: {exc}")
 
 
 def _render_raw_mode(scenes: list[OutputScene], namespace: str):
@@ -548,6 +695,8 @@ def _start_reprocess(scenes: list[OutputScene], namespace: str = "") -> None:
         "payload": payload,
     }
 
+    stop_event = threading.Event()
+    job["stop_event"] = stop_event
     _JOB.update(
         {
             "running": True,
@@ -555,6 +704,8 @@ def _start_reprocess(scenes: list[OutputScene], namespace: str = "") -> None:
             "total": len(payload),
             "error": None,
             "namespace": namespace,
+            "stop_event": stop_event,
+            "stopped": False,
         }
     )
 
@@ -578,6 +729,7 @@ def _reprocess_worker(job: dict) -> None:
     comment = job["comment"]
     namespace = job.get("namespace", "")
     token = job.get("token")
+    stop_event = job.get("stop_event")
     steps = len(job["payload"])
 
     def _is_current() -> bool:
@@ -602,7 +754,7 @@ def _reprocess_worker(job: dict) -> None:
             _JOB["total"] = steps
 
         for item in job["payload"]:
-            if not _is_current():
+            if not _is_current() or (stop_event is not None and stop_event.is_set()):
                 return
             idx = item["index"]
             current_violations = verify_scene({
@@ -627,7 +779,9 @@ def _reprocess_worker(job: dict) -> None:
             name_pin = item["name"] if rules_module.NAME_PATTERN.match(item["name"] or "") else None
 
             try:
-                refined = asyncio.run(refine_scene(
+                from converter.async_runner import run as run_async
+
+                refined = run_async(refine_scene(
                     scene,
                     client,
                     system_prompt,
@@ -668,7 +822,9 @@ def _reprocess_worker(job: dict) -> None:
         activity.release("editor")
         if _is_current():
             _JOB["done"] = done
+            _JOB["stopped"] = bool(stop_event is not None and stop_event.is_set())
             _JOB["running"] = False
+            _JOB["stop_event"] = None
 
 
 def _build_diff(
@@ -708,6 +864,11 @@ def _render_reprocess_panel(scenes: list[OutputScene], namespace: str) -> None:
         total = _JOB["total"] or 1
         st.progress(_JOB["done"] / total)
         st.caption(f"Переобработка: {_JOB['done']} из {_JOB['total']}")
+        if st.button("⏹ Остановить переобработку", key=f"{namespace}|reprocess_stop_btn"):
+            _request_reprocess_stop()
+            st.info("Остановка после текущей сцены…")
+    elif _JOB["stopped"]:
+        st.info(f"Переобработка остановлена: {_JOB['done']} из {_JOB['total']}")
     elif _JOB["error"]:
         st.error(f"Ошибка переобработки: {_JOB['error']}")
 

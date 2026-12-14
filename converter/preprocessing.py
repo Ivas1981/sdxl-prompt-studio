@@ -269,7 +269,7 @@ def fold_emphasis_weights(text: str) -> str:
 
 
 def normalize_name(original: str) -> str:
-    """Normalize a scene name to the NNN_theme pattern."""
+    """Normalize a scene name to the NNNN_theme pattern."""
     safe = original.lower()
     safe = re.sub(r"^\d+_?", "", safe)
     safe = re.sub(r"^(?:nnn|name|scene_name)[_\-\s]+", "", safe)
@@ -283,7 +283,7 @@ def normalize_name(original: str) -> str:
         "prompt", "wearing", "around", "through", "against", "very",
         "onto", "into", "with", "of", "a", "an", "the", "and", "this",
         "that", "from", "while", "under", "over", "at", "in", "on",
-        "to", "by", "for", "as", "near", "into",
+        "to", "by", "for", "as", "near",
     ):
         safe = re.sub(rf"(^|_){generic}(_|$)", "_", safe)
     safe = re.sub(r"_+", "_", safe).strip("_")
@@ -334,7 +334,20 @@ def sanitize_negative(negative: str, max_tags: Optional[int] = None) -> Tuple[st
         seen.add(key)
         kept.append(base_tag)
 
-    truncated = max(0, len(kept) - max_tags)
+    if len(kept) > max_tags:
+        # Preserve scene-specific tags while keeping the base quality floor:
+        # the old `kept[:max_tags]` cut scene tags that the model put after the
+        # base list, leaving only the generic base tags.
+        base_set = {tag.lower() for tag in BASE_NEGATIVE}
+        base_idx = [i for i, tag in enumerate(kept) if tag.lower() in base_set]
+        scene_idx = [i for i, tag in enumerate(kept) if tag.lower() not in base_set]
+        base_keep = base_idx[:min(min_tags, max_tags)]
+        room = max(0, max_tags - len(base_keep))
+        chosen = sorted(base_keep + scene_idx[:room])
+        truncated = len(kept) - len(chosen)
+        kept = [kept[i] for i in chosen]
+    else:
+        truncated = 0
     return ", ".join(kept[:max_tags]), dropped + truncated
 
 

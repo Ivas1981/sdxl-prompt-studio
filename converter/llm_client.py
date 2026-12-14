@@ -14,6 +14,7 @@ from .preset_manager import PresetManager
 MAX_RETRIES = 3
 FALLBACK_RETRY_DELAY = 1
 STATUS_TIMEOUT = 3.0
+NATIVE_CACHE_TTL = 2.0
 
 
 class LMStudioClient:
@@ -27,7 +28,7 @@ class LMStudioClient:
         self.timeout = timeout
         
         openai_kwargs = {
-            "base_url": f"{base_url}/v1",
+            "base_url": f"{self.base_url}/v1",
             "api_key": api_key if api_key else "lm-studio",
             "timeout": timeout
         }
@@ -36,6 +37,21 @@ class LMStudioClient:
         self.preset_manager = PresetManager()
         self._supports_structured_output = True
         self._model_loaded = False
+        # One pooled HTTP client instead of a fresh connection per native call.
+        self._http = httpx.Client(timeout=timeout)
+        # Short TTL cache for the native /api/v1/models endpoint: status/model
+        # polling used to hit LM Studio on every UI render and every helper call.
+        self._native_cache: dict = {"ts": 0.0, "models": None}
+        self._native_cache_ttl = NATIVE_CACHE_TTL
+
+    def _invalidate_native_cache(self) -> None:
+        self._native_cache = {"ts": 0.0, "models": None}
+
+    def close(self) -> None:
+        try:
+            self._http.close()
+        except Exception:
+            pass
     
     def test_connection(self) -> bool:
         """Fast health check.
@@ -46,7 +62,7 @@ class LMStudioClient:
         direct HTTP probe is enough to answer "is the API reachable?".
         """
         try:
-            response = httpx.get(
+            response = self._http.get(
                 f"{self.base_url}/v1/models",
                 headers=self._native_headers(),
                 timeout=STATUS_TIMEOUT,
@@ -113,8 +129,15 @@ class LMStudioClient:
         `strict=True` is used by the status endpoint so an HTTP failure is not
         indistinguishable from a valid empty model list.
         """
+        now = time.monotonic()
+        if (
+            not strict
+            and self._native_cache.get("models") is not None
+            and now - self._native_cache.get("ts", 0.0) < self._native_cache_ttl
+        ):
+            return [dict(model) for model in self._native_cache["models"]]
         try:
-            response = httpx.get(
+            response = self._http.get(
                 f"{self.base_url}/api/v1/models",
                 headers=self._native_headers(),
                 timeout=timeout,
@@ -132,7 +155,8 @@ class LMStudioClient:
                 if not model.get("id") and model.get("key"):
                     model = {**model, "id": model["key"]}
                 normalised.append(model)
-            return normalised
+            self._native_cache = {"ts": time.monotonic(), "models": normalised}
+            return [dict(model) for model in normalised]
         except Exception:
             if strict:
                 raise
@@ -209,12 +233,13 @@ class LMStudioClient:
     def unload_model(self, instance_id: str) -> bool:
         try:
             headers = {"Content-Type": "application/json", **self._native_headers()}
-            response = httpx.post(
+            response = self._http.post(
                 f"{self.base_url}/api/v1/models/unload",
                 json={"instance_id": instance_id},
                 headers=headers,
                 timeout=self.timeout
             )
+            self._invalidate_native_cache()
             return response.status_code == 200
         except Exception as e:
             logger.warning(f"unload_model({instance_id}) failed: {e}")
@@ -272,10 +297,12 @@ class LMStudioClient:
                 f"Reloading {model_name}: context {current_context} -> {desired_context}"
             )
             self.unload_model(same[0]["instance_id"])
+            self._invalidate_native_cache()
             loaded = [m for m in self.get_loaded_models() if m["id"] != model_name]
         for inst in loaded:
             if inst["id"] != model_name and inst["id"] not in protected:
                 self.unload_model(inst["instance_id"])
+        self._invalidate_native_cache()
         return self.load_model(model_name, preset)
     
     def get_server_status(self) -> dict:
@@ -318,12 +345,13 @@ class LMStudioClient:
                 "echo_load_config": True
             }
             
-            response = httpx.post(
+            response = self._http.post(
                 f"{self.base_url}/api/v1/models/load",
                 json=body,
                 headers={"Content-Type": "application/json", **self._native_headers()},
                 timeout=self.timeout
             )
+            self._invalidate_native_cache()
             if response.status_code != 200:
                 logger.warning(f"load_model({model_name}) status {response.status_code}: {response.text[:200]}")
             return response.status_code == 200
@@ -498,12 +526,13 @@ class LMStudioClient:
         except Exception as e:
             logger.warning(f"stream_chat_completion failed: {e}")
             stats["error"] = str(e)
-            return
-
-        stats["elapsed"] = time.time() - start
-        stats["tokens"] = max(0, round(stats.get("chars", 0) / 4))
-        if stats["elapsed"] > 0:
-            stats["tokens_per_second"] = stats["tokens"] / stats["elapsed"]
+        finally:
+            # Finalize metrics even when the consumer breaks early (Stop) or
+            # closes the generator: the old post-loop code was skipped then.
+            stats["elapsed"] = time.time() - start
+            stats["tokens"] = max(0, round(stats.get("chars", 0) / 4))
+            if stats["elapsed"] > 0:
+                stats["tokens_per_second"] = stats["tokens"] / stats["elapsed"]
     
     def _extract_content(self, response, raw: bool = False) -> Optional[str]:
         try:

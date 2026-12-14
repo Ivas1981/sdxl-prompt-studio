@@ -177,9 +177,12 @@ DEFAULT_EYE_CONTACT_PATTERNS = [
     r"direct\s*eye\s*contact",
     r"gaze\s*direct",
     r"gaze\s*(?:fixed\s*)?(?:on|at)\s*(?:the\s*)?(?:camera|viewer)",
+    # Russian directives (RU prompts are first-class inputs).
+    r"смотрит\s+(?:прямо\s+)?в\s+(?:камеру|зрител)",
+    r"взгляд\s+(?:прямо\s+)?в\s+(?:камеру|зрител)",
 ]
 
-DEFAULT_NAME_PATTERN = r"^\d{3,4}_[a-z0-9_]+$"
+DEFAULT_NAME_PATTERN = r"^\d{3,}_[a-z0-9_]+$"
 
 DEFAULT_QUALITY_FILLER = {
     "masterpiece",
@@ -1083,7 +1086,7 @@ def verify_scene(
 
     name = scene.get("name", "")
     if not check_name_pattern(name):
-        violations.add(ViolationType.NAME_PATTERN, f"Name '{name}' doesn't match NNN_theme_location_action")
+        violations.add(ViolationType.NAME_PATTERN, f"Name '{name}' doesn't match NNNN_theme_location_action")
     if require_name_content and name:
         name_ok, name_msg = check_name_content(
             name, positive, scene.get("name_evidence", "") or name_evidence

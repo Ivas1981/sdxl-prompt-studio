@@ -29,11 +29,19 @@ def normalize_slot(text: Optional[str]) -> str:
 
 
 def similarity(a: str, b: str) -> float:
+    """Hybrid similarity: sequence ratio plus hashed-embedding cosine.
+
+    The embedding component catches reordered/rephrased slots while difflib
+    keeps the old sensitivity to shared substrings.
+    """
     if not a and not b:
         return 1.0
     if not a or not b:
         return 0.0
-    return difflib.SequenceMatcher(None, a, b).ratio()
+    ratio = difflib.SequenceMatcher(None, a, b).ratio()
+    from .semantic_dedup import semantic_similarity
+
+    return max(ratio, semantic_similarity(a, b))
 
 
 def _short(value: str, limit: int = 60) -> str:
@@ -90,7 +98,7 @@ def slots_from_name(name: str) -> SceneSlots:
     the action. Both the legacy 3-digit and the current 4-digit prefixes are
     stripped — a 4-digit-only regex here used to leave a digit inside the role.
     """
-    stem = re.sub(r"^\d{3,4}[_-]?", "", name or "").strip("_")
+    stem = re.sub(r"^\d{3,}[_-]?", "", name or "").strip("_")
 
     parts = [p for p in stem.split("_") if p]
     if not parts:
@@ -251,7 +259,7 @@ def is_repeat_exposure_method(method: str, used_methods: set[str]) -> bool:
 
 def _name_key(name: str) -> str:
     """Descriptive part of a scene name: everything after the NNNN_ prefix."""
-    return re.sub(r"^\d{3,4}[_-]?", "", name or "").strip("_").lower()
+    return re.sub(r"^\d{3,}[_-]?", "", name or "").strip("_").lower()
 
 
 def is_duplicate(
@@ -345,6 +353,7 @@ class SlotLedger:
         from .writer import _safe_stem
 
         payload = {
+            "schema_version": 1,
             "output": f"{_safe_stem(self.output_name)}.json",
             "count": len(self.slots),
             "slots": [

@@ -75,8 +75,6 @@ def _init_chat_state():
         st.session_state.chat_sampling = dict(DEFAULT_SAMPLING)
     if "chat_stats" not in st.session_state:
         st.session_state.chat_stats = None
-    if "chat_stats" not in st.session_state:
-        st.session_state.chat_stats = None
 
 
 def _resolve_model(client):

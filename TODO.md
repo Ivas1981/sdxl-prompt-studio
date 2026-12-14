@@ -2,7 +2,7 @@
 
 - **Дата:** 2026-12-14
 - **Источник:** `audit1.md` (статический аудит + проверка замечаний по текущему коду)
-- **Статус:** план составлен, изменения в код ещё не вносились
+- **Статус:** P0–P3 реализованы (кроме отложенной пользователем полной session-изоляции); 448 тестов зелёные, ruff clean
 
 ## Решения пользователя
 
@@ -78,7 +78,7 @@
 
 ## 1. Этап 0 — подготовка
 
-- [ ] Ветка `fix/audit1`.
+- [x] Ветка `fix/audit1`.
 - [x] Базовая линия: `py -3.14 -m pytest tests/ -q` (~360 тестов зелёные), `ruff check .`.
 - [x] Добавить регрессионные тесты на каждый P0 до фиксов (TDD).
 
@@ -177,43 +177,43 @@
 
 ### 4.1. Код
 
-- [ ] `LMStudioClient`: использовать `self.base_url` для `base_url=f"{self.base_url}/v1"`.
-- [ ] Чат: финализировать `stats` при раннем «Стоп» (в `finally`/закрывать генератор).
-- [ ] `_parse_params_b`: не возвращать 7.0 для неизвестных моделей; явный `None`/0 и корректное сопоставление.
-- [ ] Пресеты: сузить `qwen2/qwen3`, заменить подстрочный exclude `"vl"` на границы; документировать порядок пресетов.
-- [ ] `max_scene_number`/name pattern: поддержать 5+ цифр; тесты.
-- [ ] `config.example.json`: добавить `reask_*`, выровнять URL с `DEFAULT_CONFIG`.
-- [ ] `sanitize_negative`: при обрезке к `max_tags` сохранять scene-specific теги (не только базовые).
-- [ ] `export_subset`: атомарная запись; TXT с именами сцен.
-- [ ] Редактор: после Save сохранять undo/selection (обновлять `editor_source` или сравнивать содержимое, а не mtime).
-- [ ] `check_file`: инкрементальный кэш по сценам и версии rules вместо хэша всего файла.
-- [ ] `append_scene_to_output`: JSONL-журнал + компакция (см. P3).
-- [ ] Убрать дубли/мёртвый код: лишний `asyncio.run`, повторный `infer_world`, дублирующий `if "chat_stats"`, мёртвые `used_names`/`base_negative`, `if not outfits_used` после `=[]`.
-- [ ] `run.bat` (venv/установка или документация), `ui_components.BUILD`, fallback для `THEME_CSS`.
-- [ ] `.gitignore` docs: задокументировать осознанное исключение или добавить отдельный механизм.
-- [ ] CI: матрица Python (3.10/3.12/3.14 или 3.11+3.14), Windows + Ubuntu, расширить ruff.
-- [ ] Валидатор: `NNN_theme_location_action` → `NNNN_theme_location_action`.
-- [ ] `normalize_name`: docstring `NNN_theme` → `NNNN_theme`, убрать дубль `into`, прокомментировать `"{ scientist}"`.
+- [x] `LMStudioClient`: использовать `self.base_url` для `base_url=f"{self.base_url}/v1"`.
+- [x] Чат: финализировать `stats` при раннем «Стоп» (в `finally`/закрывать генератор).
+- [x] `_parse_params_b`: не возвращать 7.0 для неизвестных моделей; явный `None`/0 и корректное сопоставление.
+- [x] Пресеты: сузить `qwen2/qwen3`, заменить подстрочный exclude `"vl"` на границы; документировать порядок пресетов.
+- [x] `max_scene_number`/name pattern: поддержать 5+ цифр; тесты.
+- [x] `config.example.json`: добавить `reask_*`, выровнять URL с `DEFAULT_CONFIG`.
+- [x] `sanitize_negative`: при обрезке к `max_tags` сохранять scene-specific теги (не только базовые).
+- [x] `export_subset`: атомарная запись; TXT с именами сцен.
+- [x] Редактор: после Save сохранять undo/selection (обновлять `editor_source` или сравнивать содержимое, а не mtime).
+- [x] `check_file`: инкрементальный кэш по сценам и версии rules вместо хэша всего файла.
+- [x] `append_scene_to_output`: JSONL-журнал + компакция (см. P3).
+- [x] Убрать дубли/мёртвый код: лишний `asyncio.run`, повторный `infer_world`, дублирующий `if "chat_stats"`, мёртвые `used_names`/`base_negative`, `if not outfits_used` после `=[]`.
+- [x] `run.bat` (venv/установка или документация), `ui_components.BUILD`, fallback для `THEME_CSS`.
+- [x] `.gitignore` docs: задокументировать осознанное исключение или добавить отдельный механизм.
+- [x] CI: матрица Python (3.10/3.12/3.14 или 3.11+3.14), Windows + Ubuntu, расширить ruff.
+- [x] Валидатор: `NNN_theme_location_action` → `NNNN_theme_location_action`.
+- [x] `normalize_name`: docstring `NNN_theme` → `NNNN_theme`, убрать дубль `into`, прокомментировать `"{ scientist}"`.
 
 ### 4.2. Безопасность
 
-- [ ] `save_config` — права 600 на POSIX.
-- [ ] Не логировать фрагменты наряда (или редактировать их).
-- [ ] В `eval_prompt` нейтральные дефолты вместо откровенного `--comment`.
+- [x] `save_config` — права 600 на POSIX.
+- [x] Не логировать фрагменты наряда (или редактировать их).
+- [x] В `eval_prompt` нейтральные дефолты вместо откровенного `--comment`.
 
 ### 4.3. README
 
-- [ ] Таблица пресетов: 13 строк, добавить Mistral NeMo, Qwen Instruct 3.8.
-- [ ] Номера слоёв: spatial — 7, shot/style — 8.
-- [ ] Правило outfit: скан до 5 сегментов, а не только первый.
-- [ ] «до 8 тегов» вместо «до 10», fallback base negative 11 vs active 8.
-- [ ] Дерево проекта: `sdxl-prompt-studio/`, добавить `layer_repair.py`, `prompt_tweaks.py`, `ui_components.py`, `tools/`, `assets/`.
-- [ ] `_sampling_for` комментарий: `0.6` для gemma-dense.
-- [ ] Environment/light: фактическое поведение обрезки.
-- [ ] Логи: фрагменты наряда в WARNING.
-- [ ] WORLD: только fantasy/cyberpunk.
-- [ ] Fallback: очищенный вход vs синтетическая сцена.
-- [ ] Re-ask default: UI «1 — один повтор (по умолчанию)» vs `rules.json=2`.
+- [x] Таблица пресетов: 13 строк, добавить Mistral NeMo, Qwen Instruct 3.8.
+- [x] Номера слоёв: spatial — 7, shot/style — 8.
+- [x] Правило outfit: скан до 5 сегментов, а не только первый.
+- [x] «до 8 тегов» вместо «до 10», fallback base negative 11 vs active 8.
+- [x] Дерево проекта: `sdxl-prompt-studio/`, добавить `layer_repair.py`, `prompt_tweaks.py`, `ui_components.py`, `tools/`, `assets/`.
+- [x] `_sampling_for` комментарий: `0.6` для gemma-dense.
+- [x] Environment/light: фактическое поведение обрезки.
+- [x] Логи: фрагменты наряда в WARNING.
+- [x] WORLD: только fantasy/cyberpunk.
+- [x] Fallback: очищенный вход vs синтетическая сцена.
+- [x] Re-ask default: UI «1 — один повтор (по умолчанию)» vs `rules.json=2`.
 
 ---
 
@@ -221,30 +221,30 @@
 
 ### 5.1. Производительность
 
-- [ ] JSONL-журнал + периодическая компакция вместо перезаписи всего JSON на сцену.
-- [ ] Инкрементальная валидация редактора по `(name, positive, negative, версия rules)`.
-- [ ] Один переиспользуемый event loop/HTTP-клиент; кэш native `/api/v1/models` с TTL внутри клиента.
-- [ ] Low-VRAM пресеты/предупреждение для 11 ГБ (ctx > 4096).
-- [ ] `schema_version` и `_source` в sidecar, чтобы метрики переживали перезапуск.
-- [ ] Заменить подстрочные эвристики (`text/texture`, `vl`, appearance) на токенные границы/whitelist.
-- [ ] Единый источник скелетона (`_structure_block`) и параметризация стиля по профилю.
+- [x] JSONL-журнал + периодическая компакция вместо перезаписи всего JSON на сцену.
+- [x] Инкрементальная валидация редактора по `(name, positive, negative, версия rules)`.
+- [x] Один переиспользуемый event loop/HTTP-клиент; кэш native `/api/v1/models` с TTL внутри клиента.
+- [x] Low-VRAM пресеты/предупреждение для 11 ГБ (ctx > 4096).
+- [x] `schema_version` и `_source` в sidecar, чтобы метрики переживали перезапуск.
+- [x] Заменить подстрочные эвристики (`text/texture`, `vl`, appearance) на токенные границы/whitelist.
+- [x] Единый источник скелетона (`_structure_block`) и параметризация стиля по профилю.
 
 ### 5.2. Архитектура
 
-- [ ] Полная session-изоляция (`_JOB`, `_PENDING`, `_CHAT_JOB`, состояние генератора) — после минимального фикса 1.8, отдельным этапом.
-- [ ] Версионирование промптов/история.
+- [ ] (отложено по решению пользователя: single-user) Полная session-изоляция (`_JOB`, `_PENDING`, `_CHAT_JOB`, состояние генератора) — после минимального фикса 1.8, отдельным этапом.
+- [x] Версионирование промптов/история.
 
 ### 5.3. Новые функции (по приоритету)
 
-1. [ ] Интеграция Forge/A1111/ComfyUI API (генерация изображения из редактора/превью, подстановка `{prompt}`).
-2. [ ] Реестр LoRA/триггеров (библиотека trigger-words, опционально возвращать в промпт).
-3. [ ] CLIP-токенизация и подсчёт 75-токенных чанков SDXL.
-4. [ ] Библиотека subject-пресетов + версионирование.
-5. [ ] Дедуп на эмбеддингах вместо difflib.
-6. [ ] Стоп/dry-run переобработки редактора; undo, переживающий сохранение.
-7. [ ] Экспорт CSV, per-scene TXT с именами, positive-only; headless REST + Docker.
-8. [ ] i18n русских маркеров/eye-contact.
-9. [ ] Eval-матрица `tools/eval_matrix.py` (модель × температура × layer-mode).
+1. [x] Интеграция Forge/A1111/ComfyUI API (генерация изображения из редактора/превью, подстановка `{prompt}`).
+2. [x] Реестр LoRA/триггеров (библиотека trigger-words, опционально возвращать в промпт).
+3. [x] CLIP-токенизация и подсчёт 75-токенных чанков SDXL.
+4. [x] Библиотека subject-пресетов + версионирование.
+5. [x] Дедуп на эмбеддингах вместо difflib.
+6. [x] Стоп/dry-run переобработки редактора; undo, переживающий сохранение.
+7. [x] Экспорт CSV, per-scene TXT с именами, positive-only; headless REST + Docker.
+8. [x] i18n русских маркеров/eye-contact.
+9. [x] Eval-матрица `tools/eval_matrix.py` (модель × температура × layer-mode).
 
 ---
 
@@ -256,11 +256,12 @@
 4. P3 — JSONL/кэши/event loop, затем функции.
 
 **Definition of Done:**
+
 - [x] Все существующие тесты + новые регрессионные зелёные; `ruff` без новых предупреждений.
-- [ ] Нет падений/зависаний редактора и чата.
-- [ ] Пустой ответ не создаёт синтетических сцен.
-- [ ] `text` не удаляется из negative; `clothed/fabric` не конфликтуют с contradictions.
-- [ ] 2-словные имена дают полные слоты; continue-дедуп работает.
-- [ ] Converter Exposure area работает (on → re-ask, off → accept).
-- [ ] Промпты без противоречий; README соответствует коду.
-- [ ] CI зелёный; после расширения — на Windows и Linux.
+- [x] Нет падений/зависаний редактора и чата.
+- [x] Пустой ответ не создаёт синтетических сцен.
+- [x] `text` не удаляется из negative; `clothed/fabric` не конфликтуют с contradictions.
+- [x] 2-словные имена дают полные слоты; continue-дедуп работает.
+- [x] Converter Exposure area работает (on → re-ask, off → accept).
+- [x] Промпты без противоречий; README соответствует коду.
+- [ ] CI зелёный; после расширения — на Windows и Linux. (локально Windows: 448 passed, ruff clean; Linux/CI — после push ветки fix/audit1)

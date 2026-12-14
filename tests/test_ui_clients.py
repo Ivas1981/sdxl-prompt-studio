@@ -67,7 +67,7 @@ class TestPresetMatching:
         assert self.pm._parse_params_b("30B-A3B", "x") == 30
         assert self.pm._parse_params_b("7.5B", "x") == 7.5
         assert self.pm._parse_params_b("", "gemma4-12b-uncensored") == 12
-        assert self.pm._parse_params_b("", "unknown") == 7.0
+        assert self.pm._parse_params_b("", "unknown") == 0.0
 
     def test_get_matching_preset_string(self):
         result = self.pm.match_preset({"id": "gemma4-12b"})

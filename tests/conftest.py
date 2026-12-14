@@ -21,10 +21,13 @@ if str(PROJECT_ROOT) not in sys.path:
 def _isolated_loguru_sink(tmp_path):
     from loguru import logger
 
+    from converter import editor_logic
+
     previous = os.environ.get("SDXL_DISABLE_FILE_LOG")
     os.environ["SDXL_DISABLE_FILE_LOG"] = "1"
     logger.remove()
     logger.add(tmp_path / "test.log", level="INFO")
+    editor_logic.clear_check_cache()
     try:
         yield
     finally:

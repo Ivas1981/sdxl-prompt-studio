@@ -31,7 +31,9 @@ generated*.json
 *.tmp
 *.bak
 
-# Local-only inputs and internal documents
+# Local-only inputs and internal documents.
+# docs/ is intentionally ignored (documentation is not published); put public
+# docs in README.md or a non-ignored directory.
 Test/
 Docs/
 docs/

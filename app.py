@@ -390,6 +390,20 @@ def _apply_sampling_to_preset() -> None:
     st.session_state.preset = preset
 
 
+def _context_warning(context_length, vram_gb: float = 11.0) -> Optional[str]:
+    """Warn when a large KV cache is unlikely to fit an 11 GB GPU."""
+    try:
+        ctx = int(str(context_length).strip())
+    except (TypeError, ValueError):
+        return None
+    if ctx > 4096:
+        return (
+            f"Context Length {ctx} > 4096: KV-кэш может не поместиться в {vram_gb:g} ГБ VRAM. "
+            "Для 11 ГБ GPU используйте 4096 или выключите «Выгружать KV-кэш на GPU»."
+        )
+    return None
+
+
 def _apply_preset_widget_state(preset: dict) -> None:
     """Push a preset's load and sampling values into the widget state.
 
@@ -581,6 +595,9 @@ def render_settings_tab():
 
         st.subheader("Параметры загрузки модели")
         st.text_input("Context Length", key="settings_ctx_len")
+        ctx_warning = _context_warning(st.session_state.get("settings_ctx_len"))
+        if ctx_warning:
+            st.warning(ctx_warning)
         st.checkbox("Flash Attention", key="settings_flash_attn")
         st.checkbox(
             "Выгружать KV-кэш на GPU",
@@ -909,7 +926,7 @@ def _render_reask_editor():
         index=current,
         format_func=lambda x: {
             0: "0 — отключить (быстрее, нарушения только логируются)",
-            1: "1 — один повтор (по умолчанию)",
+            1: "1 — один повтор",
             2: "2 — два повтора (медленнее, чище результат)",
         }.get(x, f"{x} — {x} повторов"),
         key="reask_attempts_radio",
@@ -975,6 +992,12 @@ def _render_system_prompt_editor(kind: str = "base_system"):
         if st.button("💾 Сохранить промпт", key=f"rules_save_prompt_{kind}"):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(edited, encoding="utf-8")
+            try:
+                from converter.prompt_history import record_snapshot
+
+                record_snapshot(kind, edited, metadata={"source": "rules_editor"})
+            except Exception:
+                pass
             st.success("Промпт сохранён. Нажмите «Перечитать» ниже, чтобы применить без перезапуска.")
 
 

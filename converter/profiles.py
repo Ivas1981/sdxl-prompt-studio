@@ -115,7 +115,7 @@ def load_base_system() -> str:
 DEFAULT_GENERATOR_SYSTEM = """You are an SDXL scene generator. Invent original scenes and write them as SDXL prompts.
 
 ## OUTPUT FORMAT
-NAME: NNN_theme_location_action
+NAME: NNNN_theme_location_action
 ROLE: who the character is
 ACTION: the concrete action or pose
 PLACE: the location with time of day

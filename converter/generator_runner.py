@@ -6,7 +6,6 @@ a scene whose (role, action, place) matches an existing one is regenerated,
 and dropped after MAX_ATTEMPTS tries.
 """
 
-import asyncio
 import contextlib
 import re
 import threading
@@ -472,7 +471,9 @@ def start_conversion(
                 _state.model_load_seconds = time.monotonic() - load_started
                 _state.started_at = time.monotonic()
 
-            results = asyncio.run(
+            from .async_runner import run as run_async
+
+            results = run_async(
                 process_scenes(
                     scenes=scenes,
                     output_name=output_name,
@@ -976,10 +977,11 @@ def _generate_one_scene(
             for part in (parsed.action, parsed.place)
             if part and part.strip()
         )
-        if not slots.world:
-            from converter.rules import infer_world
+        from converter.rules import infer_world
 
-            slots.world = infer_world(slots.role, slots.name)
+        world_from_name = infer_world(slots.role, slots.name) if not slots.world else slots.world
+        if not slots.world:
+            slots.world = world_from_name
 
         scene = InputScene(
             name=slots.name or f"{number:04d}_scene",
@@ -1021,9 +1023,7 @@ def _generate_one_scene(
         )
         positive = fix_exposure_anatomy(positive)
         if not slots.world:
-            from converter.rules import infer_world
-
-            slots.world = infer_world(positive)
+            slots.world = infer_world(positive) or world_from_name
         if slots.world:
             positive = rewrite_world_conflict(
                 positive,
@@ -1072,12 +1072,6 @@ def _generate_one_scene(
         # Validate the name the file will actually carry: the name is normalised
         # below, so a camelCase name would burn an attempt and still end up
         # rewritten.
-        if not slots.world:
-            from converter.rules import infer_world
-
-            slots.world = (
-                infer_world(slots.role, slots.name) or infer_world(positive)
-            )
         name_evidence = " ".join(
             part for part in (slots.role, slots.world, slots.place, slots.action) if part
         )
@@ -1164,9 +1158,12 @@ def _generate_one_scene(
                 violation_reason += "\n" + exposure_repeat
             previous_positive = positive
             previous_negative = negative
+            # Log violation types only: details can contain clothing fragments
+            # ("Outfit '...' repeats") and must not leak into log files.
+            violation_types = ", ".join(v.value for v in violations.violations)
             logger.warning(
-                f"Scene #{number}: attempt {attempt} rejected, violations: {blocking}"
-                + (f" + {exposure_repeat}" if exposure_repeat else "")
+                f"Scene #{number}: attempt {attempt} rejected, violations: {violation_types}"
+                + (f" + exposure_repeat" if exposure_repeat else "")
             )
         elif exposure_repeat:
             violation_reason = exposure_repeat
@@ -1292,7 +1289,6 @@ def _build_user_message(
     used_exposure_methods: str = "",
     area_focus: str = "",
     used_actions: str = "",
-    used_names: str = "",
     place_focus: str = "",
     method_focus: str = "",
 ) -> str:
@@ -1404,7 +1400,7 @@ def _sampling_for(config: GeneratorConfig) -> dict:
 
     `temperature: null`    -> the value the UI asked for (unchanged behaviour)
     `temperature: 0.25`    -> always 0.25, regardless of the UI slider
-    `temperature: "preset"`-> the preset's own temperature (0.2 for gemma-dense)
+    `temperature: "preset"`-> the preset's own temperature (e.g. 0.6 for gemma-dense)
     `repeat_penalty: 1.15` -> override the preset's repeat penalty
     """
     from .prompt_tweaks import float_setting, get
@@ -1427,7 +1423,7 @@ def _sampling_for(config: GeneratorConfig) -> dict:
 
 
 def _call_model(client, config: GeneratorConfig, system_prompt: str, user_message: str) -> Optional[str]:
-    import asyncio
+    from .async_runner import run as run_async
 
     preset = {
         "sampling_params": _sampling_for(config),
@@ -1443,7 +1439,7 @@ def _call_model(client, config: GeneratorConfig, system_prompt: str, user_messag
             structured=False,
         )
 
-    return asyncio.run(_go())
+    return run_async(_go())
 
 
 def _append_output(scene: dict, output_name: str) -> None:

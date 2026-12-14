@@ -692,7 +692,7 @@ class TestRulesConfig:
 
     def test_name_pattern_from_config(self):
         from converter import rules
-        assert rules.NAME_PATTERN.pattern.startswith("^\\d{3,4}_")
+        assert rules.NAME_PATTERN.pattern.startswith("^\\d{3,}_")
 
     def test_defaults_available_as_fallback(self):
         from converter import rules

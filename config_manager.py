@@ -66,4 +66,10 @@ def save_config(config: LMStudioConfig) -> None:
         json.dumps(config.model_dump(), indent=2, ensure_ascii=False),
         encoding="utf-8",
     )
+    if os.name == "posix":
+        # The config contains the LM Studio API key in plaintext.
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
     os.replace(tmp, CONFIG_FILE)
