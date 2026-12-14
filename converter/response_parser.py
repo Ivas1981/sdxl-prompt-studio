@@ -27,13 +27,17 @@ MARKER_ACTION = "ACTION:"
 MARKER_PLACE = "PLACE:"
 MARKER_WORLD = "WORLD:"
 
+# Markers may start mid-line ("NAME: x POSITIVE: y") and at line start; the
+# lookbehind prevents matching a marker name glued into a word.
 _MARKER_RE = re.compile(
-    r"^[ \t]*(NAME|ROLE|WORLD|ACTION|PLACE|POSITIVE|NEGATIVE|CHECK)[ \t]*:[ \t]*",
-    re.IGNORECASE | re.MULTILINE,
+    r"(?<![A-Za-z0-9_])(NAME|ROLE|WORLD|ACTION|PLACE|POSITIVE|NEGATIVE|CHECK)[ \t]*:[ \t]*",
+    re.IGNORECASE,
 )
 
-# Markers whose value is a single line. Everything else may span lines.
-_SINGLE_LINE = {"NAME", "ROLE", "WORLD", "ACTION", "PLACE", "NEGATIVE", "CHECK"}
+# Markers whose value is a single line. Everything else (POSITIVE, NEGATIVE)
+# may span lines: truncating a multi-line NEGATIVE to its first line lost tags
+# and caused unnecessary re-asks.
+_SINGLE_LINE = {"NAME", "ROLE", "WORLD", "ACTION", "PLACE", "CHECK"}
 
 
 class ParsedResponse:
@@ -118,6 +122,17 @@ def parse_marked_response(raw: str, fallback_negative: Optional[str] = None) -> 
         # Single-line markers: trailing commentary must not leak into them.
         if key in _SINGLE_LINE:
             sections[key] = _clean_single_line(body)
+        elif key == "NEGATIVE":
+            # Multi-line negative is allowed, but a blank line ends the section:
+            # trailing assistant prose after it is not a tag.
+            lines = []
+            for line in body.split("\n"):
+                if not line.strip():
+                    if lines:
+                        break
+                    continue
+                lines.append(line.strip())
+            sections[key] = _clean_block(" ".join(lines))
         else:
             sections[key] = _clean_block(body)
 

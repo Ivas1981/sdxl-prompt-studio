@@ -1,4 +1,3 @@
-import os
 import re
 import time
 import asyncio
@@ -8,6 +7,7 @@ from openai import OpenAI
 from openai.types.chat import ChatCompletion
 from loguru import logger
 
+from . import activity
 from .schema import JSON_SCHEMA
 from .preset_manager import PresetManager
 
@@ -221,10 +221,18 @@ class LMStudioClient:
             return False
     
     def unload_all_models(self, keep: Optional[str] = None) -> int:
-        """Unload every loaded model except `keep`. Returns number unloaded."""
+        """Unload every loaded model except `keep`.
+
+        Models owned by an active run are never evicted: unloading them would
+        kill the converter/generator/editor/chat job mid-request.
+        """
+        protected = activity.active_models()
         unloaded = 0
         for inst in self.get_loaded_models():
             if keep and inst["id"] == keep:
+                continue
+            if inst["id"] in protected:
+                logger.warning(f"Keeping model {inst['id']}: {activity.describe()}")
                 continue
             if self.unload_model(inst["instance_id"]):
                 unloaded += 1
@@ -232,6 +240,13 @@ class LMStudioClient:
         return unloaded
     
     def ensure_model_loaded(self, model_name: str, preset: dict) -> bool:
+        protected = activity.active_models()
+        if protected and model_name not in protected:
+            logger.warning(
+                f"Refusing to switch to {model_name}: {activity.describe()} "
+                f"(model {', '.join(sorted(protected))})"
+            )
+            return False
         loaded = self.get_loaded_models()
         desired_context = (preset or {}).get("load_params", {}).get("context_length")
         same = [m for m in loaded if m["id"] == model_name]
@@ -259,7 +274,7 @@ class LMStudioClient:
             self.unload_model(same[0]["instance_id"])
             loaded = [m for m in self.get_loaded_models() if m["id"] != model_name]
         for inst in loaded:
-            if inst["id"] != model_name:
+            if inst["id"] != model_name and inst["id"] not in protected:
                 self.unload_model(inst["instance_id"])
         return self.load_model(model_name, preset)
     

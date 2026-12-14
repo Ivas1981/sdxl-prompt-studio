@@ -12,6 +12,8 @@ from typing import Optional
 
 import ui_components
 
+from converter import activity
+from converter.loaders import decode_json_bytes
 from converter.schema import OutputScene
 from converter.editor_logic import (
     MAX_UNDO,
@@ -21,7 +23,6 @@ from converter.editor_logic import (
     to_raw_json,
     renumber_scenes,
 )
-from converter.profiles import PROFILES
 from converter import rules as rules_module
 from converter.rules import verify_scene, build_violations_message, nudity_input_hint
 from converter.writer import write_output
@@ -113,8 +114,8 @@ def _resolve_source() -> Optional[_Source]:
 
     if uploaded_file:
         try:
-            data = json.load(uploaded_file)
-        except json.JSONDecodeError as e:
+            data = decode_json_bytes(uploaded_file.getvalue())
+        except (json.JSONDecodeError, UnicodeDecodeError) as e:
             st.error(f"Не удалось прочитать JSON: {e}")
             return None
         return _Source(f"upload:{uploaded_file.name}:{uploaded_file.size}", data, None)
@@ -433,7 +434,7 @@ def _render_table_mode(scenes: list[OutputScene], namespace: str):
             st.session_state.editor_dirty = False
             st.success(f"Сохранено в {saved_path}")
 
-    comment = st.text_area(
+    st.text_area(
         "Комментарий для переобработки",
         placeholder="Например: усили свет, убери перечисление…",
         key="editor_reprocess_comment",
@@ -519,6 +520,9 @@ def _start_reprocess(scenes: list[OutputScene], namespace: str = "") -> None:
     if not indices:
         st.warning("Отметьте сцены галочкой «Выбрать».")
         return
+    if not activity.acquire("editor", "редактор", model):
+        st.warning(f"Другой процесс уже выполняется ({activity.active_label()}).")
+        return
 
     payload = [
         {
@@ -554,7 +558,11 @@ def _start_reprocess(scenes: list[OutputScene], namespace: str = "") -> None:
         }
     )
 
-    threading.Thread(target=_reprocess_worker, args=(job,), daemon=True).start()
+    try:
+        threading.Thread(target=_reprocess_worker, args=(job,), daemon=True).start()
+    except Exception:
+        activity.release("editor")
+        raise
 
 
 def _reprocess_worker(job: dict) -> None:
@@ -657,6 +665,7 @@ def _reprocess_worker(job: dict) -> None:
         if _is_current():
             _JOB["error"] = str(e)
     finally:
+        activity.release("editor")
         if _is_current():
             _JOB["done"] = done
             _JOB["running"] = False

@@ -79,8 +79,8 @@
 ## 1. Этап 0 — подготовка
 
 - [ ] Ветка `fix/audit1`.
-- [ ] Базовая линия: `py -3.14 -m pytest tests/ -q` (~360 тестов зелёные), `ruff check .`.
-- [ ] Добавить регрессионные тесты на каждый P0 до фиксов (TDD).
+- [x] Базовая линия: `py -3.14 -m pytest tests/ -q` (~360 тестов зелёные), `ruff check .`.
+- [x] Добавить регрессионные тесты на каждый P0 до фиксов (TDD).
 
 ---
 
@@ -140,19 +140,19 @@
 
 ## 3. Этап 2 — P1: серьёзные проблемы (2.1–2.18)
 
-- [ ] **2.1** CLI Ctrl+C: SIGINT/`KeyboardInterrupt` → `request_stop()`, дождаться воркера — `main.py`.
-- [ ] **2.2** Минимальный busy-гейт между конвертером/генератором/редактором/чатом (не выгружать модель активного прогона, блокировать параллельный старт) — `llm_client.py`, `ui_*`, `generator_runner.py`.
-- [ ] **2.3** Hot-reload: `st.rerun()` после reload или динамический `profiles_module.PROFILES` — `app.py`.
-- [ ] **2.4** Единое чтение файлов: `utf-8-sig`/BOM для JSON, `cp1251` fallback для TXT через `loaders` — `app.py`.
-- [ ] **2.5** `check_world_coherence`: реализовать порог strong vocabulary или убрать ложный комментарий; детерминированный tie-break в `infer_world` — `converter/rules.py`.
-- [ ] **2.6** Шаблоны для modern/historical/post-apocalyptic **или** убрать обещания из README/WORLD; выровнять docstring и место вызова — `converter/layer_repair.py`, `converter/pipeline.py`, `README.md`.
-- [ ] **2.7** `_trim_description` защищает environment/light/gaze/shot/style; режет декоративные детали/style — `converter/layer_repair.py`.
-- [ ] **2.8** Единый формат violations (dict/структура) для accepted/best; не смешивать soft и filtered в `failed_checks` — `generator_runner.py`, `ui_generator.py`.
-- [ ] **2.9** Финальный best-verify с теми же аргументами, что в цикле — `generator_runner.py`.
-- [ ] **2.10** Appearance-слова: whitelist контекстов или только сегменты субъекта (`old wooden door`, `short skirt`, `tall windows`, `thin straps` не трогать) — `converter/rules.py`, `converter/preprocessing.py`.
-- [ ] **2.11** Multiline NEGATIVE и маркеры в одной строке в парсере — `converter/response_parser.py`.
-- [ ] **2.12** Нормализация `{subject}`, `{scene}`, `{concept}` в любом месте; почистить `PLACEHOLDERS` (`"{ scientist}"`) — `converter/preprocessing.py`.
-- [ ] **2.13** Промпты:
+- [x] **2.1** CLI Ctrl+C: SIGINT/`KeyboardInterrupt` → `request_stop()`, дождаться воркера — `main.py`.
+- [x] **2.2** Минимальный busy-гейт между конвертером/генератором/редактором/чатом (не выгружать модель активного прогона, блокировать параллельный старт) — `llm_client.py`, `ui_*`, `generator_runner.py`.
+- [x] **2.3** Hot-reload: `st.rerun()` после reload или динамический `profiles_module.PROFILES` — `app.py`.
+- [x] **2.4** Единое чтение файлов: `utf-8-sig`/BOM для JSON, `cp1251` fallback для TXT через `loaders` — `app.py`.
+- [x] **2.5** `check_world_coherence`: реализовать порог strong vocabulary или убрать ложный комментарий; детерминированный tie-break в `infer_world` — `converter/rules.py`.
+- [x] **2.6** Шаблоны для modern/historical/post-apocalyptic **или** убрать обещания из README/WORLD; выровнять docstring и место вызова — `converter/layer_repair.py`, `converter/pipeline.py`, `README.md`.
+- [x] **2.7** `_trim_description` защищает environment/light/gaze/shot/style; режет декоративные детали/style — `converter/layer_repair.py`.
+- [x] **2.8** Единый формат violations (dict/структура) для accepted/best; не смешивать soft и filtered в `failed_checks` — `generator_runner.py`, `ui_generator.py`.
+- [x] **2.9** Финальный best-verify с теми же аргументами, что в цикле — `generator_runner.py`.
+- [x] **2.10** Appearance-слова: whitelist контекстов или только сегменты субъекта (`old wooden door`, `short skirt`, `tall windows`, `thin straps` не трогать) — `converter/rules.py`, `converter/preprocessing.py`.
+- [x] **2.11** Multiline NEGATIVE и маркеры в одной строке в парсере — `converter/response_parser.py`.
+- [x] **2.12** Нормализация `{subject}`, `{scene}`, `{concept}` в любом месте; почистить `PLACEHOLDERS` (`"{ scientist}"`) — `converter/preprocessing.py`.
+- [x] **2.13** Промпты:
   - убрать `optional` в `base_system` rule 2;
   - переформулировать `generator` rule 8;
   - skeleton style по профилю (не photorealistic для `anime_booru`);
@@ -160,11 +160,11 @@
   - согласовать `Random exposure is allowed` в NSFW `compact_overlay`;
   - обновить JSON-fallback `DEFAULT_BASE_SYSTEM` на маркерный протокол;
   - файлы: `config/prompts/*`, `converter/profiles.py`, `converter/generator_runner.py`, `converter/pipeline.py`.
-- [ ] **2.14** Выровнять `prompt_tweaks.DEFAULTS` с `config/prompt_tweaks.json` (или явно описать reset) — `converter/prompt_tweaks.py`, `config/prompt_tweaks.json`.
-- [ ] **2.15** Русские маркеры в `_theme_requires_override` («всегда в», «одна комната», «одно место», «только в») — `converter/generator_runner.py`.
-- [ ] **2.16** Удалить дубликат `"man"` в `BANNED_INFLECTIONS`; включить проверку repeated-key в ruff — `converter/rules.py`, `pyproject.toml`.
-- [ ] **2.17** `eval_prompt`: fallback `load_config` без `config.json`, читать cfg один раз, нормализовать `_`/`-` в метриках; `eval_compare`: дефолт temp 0.2/«—» — `tools/eval_prompt.py`, `tools/eval_compare.py`.
-- [ ] **2.18** Тесты:
+- [x] **2.14** Выровнять `prompt_tweaks.DEFAULTS` с `config/prompt_tweaks.json` (или явно описать reset) — `converter/prompt_tweaks.py`, `config/prompt_tweaks.json`.
+- [x] **2.15** Русские маркеры в `_theme_requires_override` («всегда в», «одна комната», «одно место», «только в») — `converter/generator_runner.py`.
+- [x] **2.16** Удалить дубликат `"man"` в `BANNED_INFLECTIONS`; включить проверку repeated-key в ruff — `converter/rules.py`, `pyproject.toml`.
+- [x] **2.17** `eval_prompt`: fallback `load_config` без `config.json`, читать cfg один раз, нормализовать `_`/`-` в метриках; `eval_compare`: дефолт temp 0.2/«—» — `tools/eval_prompt.py`, `tools/eval_compare.py`.
+- [x] **2.18** Тесты:
   - `AppTest` не должен ставить реальный file sink (env-флаг или monkeypatch `logger.add`);
   - smoke-тест устойчив к `ui_redesign=false`;
   - разбить `test_converter.py` по модулям;

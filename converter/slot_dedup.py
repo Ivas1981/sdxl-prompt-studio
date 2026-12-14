@@ -119,7 +119,6 @@ def name_theme_from_slots(slots: SceneSlots, positive: str) -> str:
     """
     from .rules import NAME_STOPWORDS, is_subject_word
 
-    low = (positive or "").lower()
     words: list[str] = []
     for source, limit in ((slots.role, 1), (slots.place, 2), (slots.action, 2)):
         added = 0

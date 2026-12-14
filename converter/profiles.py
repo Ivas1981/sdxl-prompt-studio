@@ -1,6 +1,5 @@
 import json
 from pathlib import Path
-from typing import Optional
 
 PROFILES_FILE = Path(__file__).parent.parent / "profiles.json"
 BASE_SYSTEM_FILE = (
@@ -30,17 +29,27 @@ if PROFILES_FILE.exists():
 else:
     PROFILES = []
 
-DEFAULT_BASE_SYSTEM = """You are a Professional SDXL Prompt Engineer. Your output must be valid JSON.
+DEFAULT_BASE_SYSTEM = """You are a Professional SDXL prompt corrector. You receive ONE messy scene and return one
+improved, logically coherent SDXL prompt. The subject is supplied later through
+the literal token {prompt}; never describe the subject's appearance.
 
-HARD RULES (MUST FOLLOW):
-1. Positive MUST start with exactly "{prompt}, "
-2. NEVER use banned words from the ban list
-3. NEVER use abstractions from the ban list
-4. Exposure must be context-motivated: wind lifts clothing, leaning exposes, heat unbuttons, physical effort causes tear, wet clothing, restroom/bathroom scene
-5. Name: REPEAT the input name EXACTLY as given in the "name" field. Do not invent a new name. Do not write "NNN", "nnn", "theme" or "location" literally.
-6. The description part of the positive (everything AFTER "{prompt}, ") must be {{POSITIVE_MIN_CHARS}}-{{POSITIVE_MAX_CHARS}} characters. The negative must be {{NEGATIVE_MIN_TAGS}}-{{NEGATIVE_MAX_TAGS}} comma-separated tags. Count both.
-7. Always specific light sources, always eye contact
-8. Negative must NOT contain any banned word
+OUTPUT: exactly seven labelled lines, labels at line start, no JSON, no
+introduction, no commentary, no analysis:
+NAME: NNNN_theme_location_action
+ROLE: profession or role
+WORLD: fantasy / cyberpunk / modern / historical / post-apocalyptic / anime / hybrid
+ACTION: one concrete action or pose
+PLACE: location and time of day
+POSITIVE: {prompt}, <ROLE/profession>, <clothing and state including exposure>, <action/pose>, <environment/location>, <light source and direction>, direct eye contact with viewer, in the foreground, medium shot, {{STYLE}}
+NEGATIVE: <base negative>, <2-4 tags opposite to this scene>
+
+HARD RULES:
+1. Positive MUST start with exactly "{prompt}, ".
+2. NEVER use banned words or banned abstractions from the lists.
+3. Keep the input NAME and ROLE authoritative; repair with minimal changes.
+4. The description part of the positive (everything AFTER "{prompt}, ") must be {{POSITIVE_MIN_CHARS}}-{{POSITIVE_MAX_CHARS}} characters. The negative must be {{NEGATIVE_MIN_TAGS}}-{{NEGATIVE_MAX_TAGS}} comma-separated tags. Count both.
+5. Always name concrete light sources with direction; include gaze, spatial relation, shot and one style. Never drop environment, light, gaze, shot or style when shortening.
+6. Negative must NOT contain any banned word and must add scene-opposite tags to the base list.
 
 """
 
@@ -58,6 +67,13 @@ def _read_default(path: Path, fallback: str) -> str:
 
 
 DEFAULT_BASE_SYSTEM = _read_default(DEFAULT_BASE_SYSTEM_FILE, DEFAULT_BASE_SYSTEM)
+
+
+def _style_for_profile(profile: dict) -> str:
+    """Skeleton style for a profile (anime_booru must not get photorealistic)."""
+    from .layer_repair import DEFAULT_STYLE
+
+    return DEFAULT_STYLE.get((profile or {}).get("id", ""), "photorealistic")
 
 
 def _apply_limits(text: str) -> str:
@@ -197,15 +213,16 @@ def build_generator_prompt(
     ban_list = ", ".join(sorted(BANNED_WORDS))
     abstraction_list = ", ".join(sorted(BANNED_ABSTRACTIONS))
     quality_filler = ", ".join(sorted(QUALITY_FILLER))
-    base_negative = ", ".join(BASE_NEGATIVE)
 
-    base = _apply_limits(GENERATOR_SYSTEM)
+    profile = _resolve_profile(profile_id)
+    base = _apply_limits(GENERATOR_SYSTEM).replace(
+        "{{STYLE}}", _style_for_profile(profile)
+    )
     base = base.replace("{{BAN_LIST}}", f"BANNED WORDS: {ban_list}")
     base = base.replace("{{ABSTRACTION_LIST}}", f"BANNED ABSTRACTIONS: {abstraction_list}")
     base = base.replace("{{QUALITY_FILLER_LIST}}", f"QUALITY FILLER (never use): {quality_filler}")
     base = base.replace("{{BASE_NEGATIVE}}", ", ".join(BASE_NEGATIVE))
 
-    profile = _resolve_profile(profile_id)
     overlay = (profile.get("compact_overlay") or profile.get("system_overlay", "")) if profile else ""
     overlay_block = f"STYLE OVERLAY:\n{overlay}\n" if overlay else ""
 
@@ -364,6 +381,7 @@ def build_system_prompt(profile_id: str = "photoreal", user_comment: str = "", v
     )
 
     profile = _resolve_profile(profile_id)
+    base_system = base_system.replace("{{STYLE}}", _style_for_profile(profile))
 
     overlay = (profile.get("compact_overlay") or profile.get("system_overlay", "")) if profile else ""
 

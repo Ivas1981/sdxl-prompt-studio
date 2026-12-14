@@ -14,7 +14,7 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Optional
 
 from loguru import logger
 
@@ -45,7 +45,7 @@ from converter.writer import (
 from converter.preprocessing import sanitize_negative
 from converter.profiles import build_generator_prompt, get_profile
 from converter.response_parser import parse_marked_response
-from converter.rules import check_banned_words, check_name_content, clean_comment
+from converter.rules import check_banned_words, clean_comment
 from converter.schema import InputScene, scene_to_dict
 from converter.slot_dedup import (
     EXPOSURE_RECENT_WINDOW,
@@ -63,7 +63,7 @@ from converter.slot_dedup import (
     slots_from_name,
 )
 from converter.verification import verify_scene
-from . import prompt_tweaks
+from . import activity
 from . import rules as rules_module
 from .rules import PLACEHOLDER_START, build_violations_message
 
@@ -122,6 +122,16 @@ def _theme_requires_override(themes: list[str]) -> bool:
             "fixed location",
             "one location",
             "never leaves",
+            # Russian themes are first-class in this app.
+            "всегда в",
+            "всегда на",
+            "одна комната",
+            "одно место",
+            "одна локация",
+            "только в",
+            "только на",
+            "фиксированная локация",
+            "не покидает",
         )
     )
 
@@ -375,6 +385,9 @@ def start_conversion(
     with _lock:
         if _state.running and not _state.done:
             return False
+        if not activity.acquire("generator", "конвертер", model):
+            logger.warning(f"Conversion rejected: {activity.describe()}")
+            return False
         _generation += 1
         _state = GeneratorState(
             running=True,
@@ -518,7 +531,14 @@ def start_conversion(
                 _state.running = False
                 _state.results = partial
 
-    _future = _executor.submit(_worker)
+        finally:
+            activity.release("generator")
+
+    try:
+        _future = _executor.submit(_worker)
+    except Exception:
+        activity.release("generator")
+        raise
     return True
 
 
@@ -588,6 +608,9 @@ def start_generation(config: GeneratorConfig, client) -> bool:
                 "start_generation rejected: a run is already active "
                 f"(scene {_state.processing}/{_state.total})"
             )
+            return False
+        if not activity.acquire("generator", "генератор", config.model):
+            logger.warning(f"Generation rejected: {activity.describe()}")
             return False
         _generation += 1
         _state = GeneratorState(
@@ -709,7 +732,8 @@ def start_generation(config: GeneratorConfig, client) -> bool:
                             "place": slots.place,
                             "prompt": accepted["prompt"],
                             "negative_prompt": accepted["negative_prompt"],
-                            "violations": accepted.get("violations", []),
+                            "violations": accepted.get("violations", {}),
+                            "soft_violations": accepted.get("soft_violations", []),
                         }
                     )
                     if accepted.get("violations"):
@@ -749,8 +773,28 @@ def start_generation(config: GeneratorConfig, client) -> bool:
                 _state.done = True
                 _state.running = False
 
-    _future = _executor.submit(_worker)
+        finally:
+            activity.release("generator")
+
+    try:
+        _future = _executor.submit(_worker)
+    except Exception:
+        activity.release("generator")
+        raise
     return True
+
+
+def _report_violations(violations) -> dict[str, str]:
+    """Blocking violations in one shape for accepted and best paths.
+
+    Soft layer violations are reported separately (`soft_violations`) and never
+    counted as failed checks; the old accepted path mixed both into a list and
+    the best path returned a dict of blocking violations only.
+    """
+    return {
+        v.value: violations.details.get(v.value, "")
+        for v in violations.violations
+    }
 
 
 def _filter_reask(violations, exposure_repeat: str, config: GeneratorConfig):
@@ -870,7 +914,7 @@ def _generate_one_scene(
         response = _call_model(client, config, system_prompt, user_message)
         if not response:
             logger.warning(f"Scene #{number}: no response from LLM")
-            violation_reason = "Model returned nothing. Produce all six labels."
+            violation_reason = "Model returned nothing. Produce all seven labels."
             continue
 
         parsed = parse_marked_response(response)
@@ -1069,15 +1113,17 @@ def _generate_one_scene(
             "name": resolved_name,
             "prompt": positive,
             "negative_prompt": negative,
-            "violations": [v.value for v in violations.all_types()],
         }
-        if exposure_repeat:
-            result["violations"].append("exposure_repeat")
         slots.name = resolved_name
 
         violations, exposure_repeat = _filter_reask(
             violations, exposure_repeat, config
         )
+        result["soft_violations"] = [v.value for v in violations.soft_violations]
+        reported = _report_violations(violations)
+        if exposure_repeat:
+            reported["exposure_repeat"] = exposure_repeat
+        result["violations"] = reported
         if not violations.has_violations and not exposure_repeat:
             # A soft layer violation only buys a retry in "retry_once" mode.
             if violations.has_soft_violations and soft_retry_left > 0:
@@ -1146,22 +1192,37 @@ def _generate_one_scene(
                 s.exposure_method for s in ledger.recent() if s.exposure_method
             },
         )
+        best_name_evidence = " ".join(
+            part
+            for part in (
+                best_slots.role,
+                best_slots.world,
+                best_slots.place,
+                best_slots.action,
+            )
+            if part
+        )
         post = verify_scene(
             {
                 "name": best["name"],
                 "positive": best["prompt"],
                 "negative": best["negative_prompt"],
             },
+            used_outfits=[s.outfit for s in ledger.recent() if s.outfit],
+            camera_terms_to_avoid=profile.get("camera_terms_to_avoid") or None,
             require_exposure=exposure_required,
             require_environment=True,
             require_light=True,
             require_name_content=False,
+            name_evidence=best_name_evidence,
+            role=best_slots.role,
+            world=best_slots.world,
             require_role=True,
             require_world=True,
         )
-        best["violations"] = {
-            v.value: post.details.get(v, "") for v in post.violations
-        }
+        post, _ = _filter_reask(post, "", config)
+        best["violations"] = _report_violations(post)
+        best["soft_violations"] = [v.value for v in post.soft_violations]
         if best["violations"]:
             logger.warning(
                 f"Scene #{number}: accepted with violations after {attempts_used} attempts: "
@@ -1333,7 +1394,7 @@ def _build_user_message(
             lines.append(f"NEGATIVE: {previous_negative}")
             lines.append("")
 
-    lines.append("Reply using the six labels from the instructions.")
+    lines.append("Reply using the seven labels from the instructions.")
 
     return "\n".join(lines)
 

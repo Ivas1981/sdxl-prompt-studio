@@ -12,7 +12,6 @@ from .llm_client import LMStudioClient
 from .verification import verify_scene, build_reasoning_for_recheck
 from .rules import (
     build_violations_message,
-    check_name_content,
     infer_world,
     normalize_world,
     nudity_input_hint,
@@ -391,11 +390,6 @@ async def process_scene(
         used_outfits=used_outfits,
     )
     positive = ensure_role_in_positive(positive, parsed.role)
-    evidence = " ".join(
-        part
-        for part in (parsed.role, parsed.world, parsed.place, parsed.action)
-        if part
-    )
     # NAME and ROLE are authoritative. Keep the input name exactly when it is
     # already canonical; do not derive the name from clothing or positive.
     from .rules import check_name_pattern
@@ -945,7 +939,7 @@ def build_reask_user_message(
         )
 
     parts.append(f"ORIGINAL INPUT SCENE:\n{input_json}")
-    parts.append("Reply again using the three labels from the instructions.")
+    parts.append("Reply again using the seven labels from the instructions.")
 
     return "\n\n".join(parts)
 
@@ -963,8 +957,7 @@ async def refine_scene(
     previous_negative: str = "",
     index: int = 0,
 ) -> OutputScene:
-    from .preprocessing import sanitize_negative, force_placeholder_start, sanitize_positive
-    from .rules import check_name_pattern
+    from .preprocessing import sanitize_negative
 
     input_data = scene.model_dump()
 

@@ -1,22 +1,36 @@
 import json
 from pathlib import Path
-from typing import Iterator, Optional
 import traceback
 
-from .schema import InputScene, OutputScene
+from .schema import InputScene
+
+
+def decode_text_bytes(raw: bytes) -> str:
+    """Decode bytes the same way for uploads and files: UTF-8 (with optional
+    BOM) first, cp1251 fallback for Windows-exported text."""
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return raw.decode("cp1251", errors="replace")
+
+
+def read_text_file(path) -> str:
+    """Read a text file with BOM tolerance and cp1251 fallback."""
+    return decode_text_bytes(Path(path).read_bytes())
+
+
+def decode_json_bytes(raw: bytes):
+    """Parse JSON from raw bytes, tolerating a UTF-8 BOM."""
+    return json.loads(decode_text_bytes(raw))
 
 
 def _read_text(path: Path) -> str:
     """utf-8-sig first, cp1251 fallback for Windows-exported text files."""
-    try:
-        return path.read_text(encoding="utf-8-sig")
-    except UnicodeDecodeError:
-        return path.read_text(encoding="cp1251", errors="replace")
+    return read_text_file(path)
 
 
 def load_json_file(file_path: str) -> list[InputScene]:
-    with open(file_path, "r", encoding="utf-8-sig") as f:
-        data = json.load(f)
+    data = decode_json_bytes(Path(file_path).read_bytes())
 
     # A single scene object is a valid input, same as in the UI loader.
     if isinstance(data, dict):

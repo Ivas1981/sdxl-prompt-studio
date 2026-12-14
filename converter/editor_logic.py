@@ -1,8 +1,7 @@
 import hashlib
 import re
-from typing import Optional
-from .schema import OutputScene, InputScene, ViolationType, RuleViolations
-from .rules import LIMITS, NAME_PATTERN, verify_scene
+from .schema import OutputScene, RuleViolations
+from .rules import NAME_PATTERN, verify_scene
 from .preprocessing import (
     ensure_placeholder_start,
     fold_emphasis_weights,

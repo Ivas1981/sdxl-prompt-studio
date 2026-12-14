@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 import argparse
-import json
 import asyncio
-from pathlib import Path
 from loguru import logger
 import sys
 
@@ -25,7 +23,6 @@ logger.add(sys.stderr, level="INFO")
 
 
 async def async_generate(args, client):
-    import time
 
     from converter.generator_runner import (
         get_state as get_generator_state,
@@ -236,7 +233,25 @@ def main():
         logger.error("Не удалось подключиться к LM Studio")
         return
 
-    asyncio.run(async_main(args, client))
+    try:
+        asyncio.run(async_main(args, client))
+    except KeyboardInterrupt:
+        logger.warning("Остановлено пользователем (Ctrl+C)")
+        _stop_generator_and_wait()
+
+
+def _stop_generator_and_wait(timeout: float = 30.0) -> None:
+    """Stop the background generator/converter worker and wait for it."""
+    from converter import generator_runner
+
+    generator_runner.request_stop()
+    future = getattr(generator_runner, "_future", None)
+    if future is None:
+        return
+    try:
+        future.result(timeout=timeout)
+    except Exception:
+        pass
 
 
 if __name__ == "__main__":

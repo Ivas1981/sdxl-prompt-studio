@@ -8,7 +8,7 @@ ROLE: profession or role
 WORLD: fantasy / cyberpunk / modern / historical / post-apocalyptic / anime / hybrid
 ACTION: one concrete action or pose
 PLACE: location and time of day
-POSITIVE: {prompt}, <ROLE>, <clothing + exposure>, <action>, <environment>, <light>, direct eye contact with viewer, in the foreground, medium shot, photorealistic
+POSITIVE: {prompt}, <ROLE>, <clothing + exposure>, <action>, <environment>, <light>, direct eye contact with viewer, in the foreground, medium shot, {{STYLE}}
 NEGATIVE: <base negative>, <2-4 opposite tags>
 
 THE {prompt} TOKEN IS LITERAL:
@@ -25,7 +25,7 @@ HARD RULES:
 5. ROLE/ACTION/PLACE must be concrete and differ from ALREADY USED. With a THEME, role+place may repeat but ACTION must differ.
 6. NEGATIVE: base list + 2-4 opposite tags; {{NEGATIVE_MIN_TAGS}}-{{NEGATIVE_MAX_TAGS}} total. Never the base list alone.
 7. EXPOSURE (if the profile requires it): one intimate area (breasts, buttocks, pubic area, vulva/vagina, anus, or full nudity). Collarbone/upper chest/shoulder/midriff/thigh alone are not enough. Partial exposure is the default; full nudity only when the action implies it. Use a method family different from the previous two scenes (fastened open, strap/neckline, hem/waistband, fabric, pose, removed). Never cover or soften an exposure.
-8. Do not repeat the skeleton wording, clothing, props, action, place or negative tags.
+8. Keep the exact mandatory layer strings from rule 2 (gaze, spatial, shot, style) and fill every <...> skeleton slot with concrete, original content. Do not copy the skeleton's placeholder text, and do not repeat clothing, props, action, place or negative tags from earlier scenes.
 
 SEMANTIC LAYERS (priority order):
 [ROLE/profession] -> [clothing and its current state] -> [the concrete action or pose] -> [environment/location] -> [concrete light sources and direction] -> [gaze direction and eye contact — MUST be present] -> [spatial relationship: where the character stands relative to what] -> [shot type and lens] -> [visual style].

@@ -68,7 +68,19 @@ NEG_CONTRADICTIONS = [
 
 
 def load_config() -> dict:
-    return json.loads((Path(__file__).resolve().parent.parent / "config.json").read_text(encoding="utf-8"))
+    """Config with defaults: a fresh clone has no gitignored config.json."""
+    from config_manager import DEFAULT_CONFIG
+
+    path = Path(__file__).resolve().parent.parent / "config.json"
+    data: dict = {}
+    if path.exists():
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8-sig"))
+            if isinstance(loaded, dict):
+                data = loaded
+        except (OSError, json.JSONDecodeError):
+            data = {}
+    return {**DEFAULT_CONFIG, **data}
 
 
 def scene_metrics(scene: dict) -> dict:
@@ -77,6 +89,9 @@ def scene_metrics(scene: dict) -> dict:
     violations = verify_scene({"name": scene.get("name", ""), "positive": positive, "negative": negative})
     low = positive.lower()
     neg_low = negative.lower()
+    # Booru tags use underscores (looking_at_viewer, upper_body, anime_illustration);
+    # the layer regexes expect prose spaces.
+    normalized = re.sub(r"[_-]+", " ", positive)
 
     tags = [t.strip().lower() for t in negative.split(",") if t.strip()]
     base = {t.lower() for t in BASE_NEGATIVE}
@@ -96,9 +111,9 @@ def scene_metrics(scene: dict) -> dict:
         "neg_tags": len(tags),
         "blocking": [v.value for v in violations.violations],
         "soft": [v.value for v in violations.soft_violations],
-        "spatial": any(p.search(positive) for p in SPATIAL_PATTERNS),
-        "shot": any(p.search(positive) for p in SHOT_PATTERNS),
-        "style": any(p.search(positive) for p in STYLE_PATTERNS),
+        "spatial": any(p.search(normalized) for p in SPATIAL_PATTERNS),
+        "shot": any(p.search(normalized) for p in SHOT_PATTERNS),
+        "style": any(p.search(normalized) for p in STYLE_PATTERNS),
         "exposure": any(word in low for word in EXPOSURE_WORDS),
         "intimate": has_intimate_exposure(positive),
         "exposure_area": exposure_area_from_positive(positive),
@@ -176,6 +191,7 @@ def main() -> int:
 
     cfg = load_config()
     output_name = f"eval_{args.tag}.json"
+    # cfg is read once above; the generation path reuses it.
 
     layer_mode = args.layer_mode
     if layer_mode is not None:
@@ -214,8 +230,6 @@ def main() -> int:
         print(f"chars avg={agg['chars_avg']} in range={agg['chars_in_range']}% neg tags avg={agg['neg_tags_avg']}")
         print(f"neg_only_base={agg['neg_only_base']} neg_contradictions={agg['neg_contradictions']}")
         return 0
-
-    cfg = load_config()
 
     preset_manager = PresetManager()
 

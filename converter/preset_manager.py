@@ -1,5 +1,4 @@
 import json
-import re
 from pathlib import Path
 
 
@@ -17,7 +16,6 @@ class PresetManager:
         self.presets = presets or PRESETS
     
     def match_preset(self, model_info: dict) -> dict:
-        import re
         arch = (model_info.get("architecture") or "").lower()
         model_id = (model_info.get("id") or "").lower()
         model_name = (

@@ -1,6 +1,5 @@
 """Generator tab — invents N original scenes and writes them as a prompt file."""
 
-import time
 
 import streamlit as st
 
@@ -16,7 +15,6 @@ from converter.generator_runner import (
     start_generation,
 )
 from converter import profiles as profiles_module
-from converter.preset_manager import PresetManager
 from converter.rules import description_length
 from converter.schema import scene_to_dict
 
@@ -392,6 +390,12 @@ def _render_run_button():
         started = start_generation(config, client)
         if started:
             st.rerun()
+        else:
+            from converter import activity
+
+            st.error(
+                f"Не удалось запустить генерацию: {activity.describe() or 'прогон уже выполняется'}."
+            )
 
 
 @st.fragment(run_every="1s")

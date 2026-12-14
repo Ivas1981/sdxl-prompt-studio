@@ -12,8 +12,8 @@ TWEAKS_PATH = Path(__file__).resolve().parent.parent / "config" / "prompt_tweaks
 DEFAULTS: dict[str, Any] = {
     "temperature": None,
     "repeat_penalty": None,
-    "overlay_position": "end",
-    "profile_contract_line": False,
+    "overlay_position": "start",
+    "profile_contract_line": True,
     "layer_template": False,
     "self_check_line": False,
     "static_dynamic_split": False,

@@ -3,10 +3,8 @@
 import asyncio
 import json
 import threading
-import time
 from pathlib import Path
 
-import pytest
 
 
 # ---------------------------------------------------------------------------
@@ -147,11 +145,12 @@ class TestChatRegenerate:
         st.session_state.model = "m"
 
         started = []
-        monkeypatch.setattr(
-            ui_chat,
-            "_start_generation_job",
-            lambda client, model: started.append((client, model)),
-        )
+
+        def fake_start(client, model):
+            started.append((client, model))
+            return True
+
+        monkeypatch.setattr(ui_chat, "_start_generation_job", fake_start)
         monkeypatch.setattr(ui_chat.st, "error", lambda *a, **k: None)
         monkeypatch.setattr(ui_chat.st, "rerun", lambda *a, **k: None)
 

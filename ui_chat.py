@@ -10,7 +10,7 @@ import streamlit as st
 
 import ui_components
 
-from converter.preset_manager import PresetManager
+from converter import activity
 
 # Stream job shared between the script run and the worker thread. Streamlit
 # processes widget events (the Stop button) only between script runs, so a
@@ -234,13 +234,22 @@ def _regenerate_last() -> None:
     if not client or not model:
         st.error("Модель не выбрана")
         return
+    if activity.is_busy():
+        st.warning(f"Другой процесс уже выполняется ({activity.active_label()}).")
+        return
 
+    previous_stats = st.session_state.get("chat_stats")
     popped = msgs.pop()
     st.session_state["chat_regenerate_restore"] = popped
-    st.session_state["chat_regenerate_stats"] = st.session_state.get("chat_stats")
+    st.session_state["chat_regenerate_stats"] = previous_stats
     st.session_state.chat_stats = None
     st.session_state.chat_rollback = len(msgs)
-    _start_generation_job(client, model)
+    if not _start_generation_job(client, model):
+        msgs.append(popped)
+        st.session_state.chat_stats = previous_stats
+        st.session_state.chat_rollback = None
+        st.session_state["chat_regenerate_restore"] = None
+        st.session_state["chat_regenerate_stats"] = None
 
 
 def _is_generating() -> bool:
@@ -335,6 +344,11 @@ def _render_history():
     if prompt:
         if _is_generating():
             st.warning("Дождитесь завершения текущего ответа или нажмите «Стоп».")
+        elif activity.is_busy():
+            st.warning(
+                f"Другой процесс уже выполняется ({activity.active_label()}). "
+                "Дождитесь его завершения."
+            )
         else:
             st.session_state.chat_messages.append({"role": "user", "content": prompt})
             st.session_state.chat_stats = None
@@ -386,19 +400,26 @@ def _render_pending() -> None:
     if not model:
         st.warning("Модель не выбрана. Выберите её во вкладке «Настройки».")
         return
+    if activity.is_busy():
+        st.warning(f"Другой процесс уже выполняется ({activity.active_label()}).")
+        return
 
     st.session_state["chat_regenerate_restore"] = None
     st.session_state["chat_regenerate_stats"] = None
     st.session_state.chat_rollback = len(st.session_state.chat_messages) - 1
-    _start_generation_job(client, model)
+    if not _start_generation_job(client, model):
+        st.session_state.chat_rollback = None
 
 
-def _start_generation_job(client, model: str) -> None:
+def _start_generation_job(client, model: str) -> bool:
     """Snapshot the turn parameters and stream the answer in a worker thread.
 
     Everything the worker needs is copied into the job dict up front: reading
     st.session_state from a background thread is not supported.
     """
+    if not activity.acquire("chat", "чат", model):
+        st.warning(f"Другой процесс уже выполняется ({activity.active_label()}).")
+        return False
     _CHAT_JOB.update(
         {
             "running": True,
@@ -418,7 +439,12 @@ def _start_generation_job(client, model: str) -> None:
             "preset": dict(st.session_state.get("preset") or {}),
         }
     )
-    threading.Thread(target=_chat_worker, daemon=True).start()
+    try:
+        threading.Thread(target=_chat_worker, daemon=True).start()
+    except Exception:
+        activity.release("chat")
+        raise
+    return True
 
 
 def _chat_worker() -> None:
@@ -427,9 +453,6 @@ def _chat_worker() -> None:
     stats: dict = {}
     try:
         if not client.is_model_loaded(model):
-            for inst in client.get_loaded_models():
-                if inst["id"] != model:
-                    client.unload_model(inst["instance_id"])
             if not client.ensure_model_loaded(model, _CHAT_JOB["preset"]):
                 _CHAT_JOB["error"] = "Не удалось загрузить модель"
                 return
@@ -448,6 +471,7 @@ def _chat_worker() -> None:
     except Exception as e:
         _CHAT_JOB["error"] = str(e)
     finally:
+        activity.release("chat")
         _CHAT_JOB["stats"] = stats
         _CHAT_JOB["loading"] = False
         _CHAT_JOB["running"] = False

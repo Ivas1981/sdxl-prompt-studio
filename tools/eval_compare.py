@@ -37,8 +37,8 @@ TRIMMED = {
 def _cfg(tweaks: dict, temperature: float) -> str:
     """Flag column: a flag counts as ON only when it differs from its default.
 
-    The old truthiness check displayed the default 'overlay_position: end' as
-    an active experiment.
+    Defaults come from `converter.prompt_tweaks.DEFAULTS`, so the baseline
+    behaviour never shows up as an active experiment.
     """
     from converter.prompt_tweaks import DEFAULTS
 
@@ -50,7 +50,7 @@ def _cfg(tweaks: dict, temperature: float) -> str:
         return value != DEFAULTS[key]
 
     on = [k for k, v in sorted(tweaks.items()) if k not in sampling and _is_on(k, v)]
-    temp = temperature if temperature is not None else 0.8
+    temp = temperature if temperature is not None else 0.2
     flags = "+".join(on) if on else "baseline"
     return f"temp {temp} {flags}"
 

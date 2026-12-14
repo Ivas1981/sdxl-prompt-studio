@@ -1,8 +1,20 @@
 import re
-from typing import Optional, Tuple, Callable
+from typing import Optional, Tuple
 
 PLACEHOLDER_START = "{prompt}, "
-PLACEHOLDERS = ["{prompt}", "{subject}", "{Prompt}", "{scene}", "{concept}", "{subject description}", "{промпт}", "{ scientist}"]
+PLACEHOLDERS = [
+    "{prompt}",
+    "{subject}",
+    "{Prompt}",
+    "{scene}",
+    "{concept}",
+    "{subject description}",
+    "{промпт}",
+]
+_EXTRA_PLACEHOLDER_RE = re.compile(
+    r"\{\s*(?:subject(?:\s+description)?|scene|concept|промпт)\s*\}",
+    re.IGNORECASE,
+)
 LORA_PATTERN = re.compile(r"<(?:lora|lyco):[^>]+>", re.IGNORECASE)
 
 
@@ -35,13 +47,21 @@ def ensure_placeholder_start(text: str) -> str:
 PLACEHOLDER_TOKEN_RE = re.compile(r"^\s*\{.*?\}\s*,?\s*", re.IGNORECASE | re.DOTALL)
 
 
+def _strip_extra_placeholders(text: str) -> str:
+    """Drop non-canonical placeholder tokens (`{subject}`, `{scene}`, ...)."""
+    cleaned = _EXTRA_PLACEHOLDER_RE.sub("", text or "")
+    cleaned = re.sub(r",\s*,+", ",", cleaned)
+    return cleaned.strip(" ,")
+
+
 def force_placeholder_start(text: str, placeholder: str = "prompt") -> str:
     """Force the prompt to start with exactly `{placeholder}, `.
 
     LLMs often fabricate their own leading `{...}` construct, e.g. the input file
     name or the raw prompt body. This rewrites it to the canonical placeholder.
     Case is canonicalised as well: ``{PROMPT}`` must not reach the validator as
-    a different token.
+    a different token. Non-canonical placeholders anywhere in the text
+    (`{subject}`, `{scene}`, `{concept}`, ...) are removed.
     """
     text = text.strip()
     target = f"{{{placeholder}}}, "
@@ -52,14 +72,25 @@ def force_placeholder_start(text: str, placeholder: str = "prompt") -> str:
         re.IGNORECASE | re.DOTALL,
     )
     if leading:
-        return f"{target}{text[leading.end():].lstrip()}"
+        rest = text[leading.end():].lstrip()
+        return f"{target}{_strip_extra_placeholders(rest)}"
 
     marker = re.search(r"\{" + re.escape(placeholder) + r"\}", text, re.IGNORECASE)
     if marker:
         rest = text[marker.end():].lstrip().lstrip(",").lstrip()
-        return f"{target}{rest}"
+        return f"{target}{_strip_extra_placeholders(rest)}"
+
+    alt_leading = re.match(
+        r"^\s*\{\s*(?:subject(?:\s+description)?|scene|concept|промпт)\s*\}\s*,?\s*",
+        text,
+        re.IGNORECASE | re.DOTALL,
+    )
+    if alt_leading:
+        rest = text[alt_leading.end():].lstrip(" ,")
+        return f"{target}{_strip_extra_placeholders(rest)}"
 
     stripped = PLACEHOLDER_TOKEN_RE.sub("", text, count=1).strip()
+    stripped = _strip_extra_placeholders(stripped)
     return f"{target}{stripped}"
 
 
@@ -83,8 +114,8 @@ def _strip_subject_words(text: str) -> Tuple[str, int]:
 
     from .rules import (
         SUBJECT_IDENTITY_RE,
-        SUBJECT_APPEARANCE_RE,
         SECONDARY_ZONE_RE,
+        strip_subject_appearance,
     )
 
     prefix, tail = match.groups()
@@ -119,9 +150,10 @@ def _strip_subject_words(text: str) -> Tuple[str, int]:
             )
             segments[0] = cleaned
 
-    # Appearance: every pre-marker segment can carry subject looks.
+    # Appearance: every pre-marker segment can carry subject looks, but
+    # object descriptions ("short skirt", "tall windows") keep their words.
     for i in range(min(boundary, len(segments))):
-        cleaned, hits = SUBJECT_APPEARANCE_RE.subn(" ", segments[i])
+        cleaned, hits = strip_subject_appearance(segments[i])
         if hits:
             removed += hits
             segments[i] = re.sub(r"\s+", " ", cleaned).strip(" ,")

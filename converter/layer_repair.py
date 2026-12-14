@@ -13,7 +13,9 @@ from typing import Optional
 from .preprocessing import sanitize_negative, sanitize_positive
 from .rules import (
     BASE_NEGATIVE,
+    check_environment_layer,
     check_eye_contact,
+    check_light_layer,
     check_shot_layer,
     check_spatial_layer,
     check_style_layer,
@@ -29,7 +31,23 @@ DEFAULT_STYLE = {
 }
 
 
-def _trim_description(text: str, limit: int) -> str:
+def _is_mandatory_segment(segment: str) -> bool:
+    """True for a layer that must survive length trimming."""
+    low = (segment or "").strip()
+    if not low:
+        return True
+    return bool(
+        check_environment_layer(low)
+        or check_light_layer(low)
+        or check_eye_contact(low)
+        or check_shot_layer(low)
+        or check_spatial_layer(low)
+        or check_style_layer(low)
+    )
+
+
+def _char_trim(text: str, limit: int) -> str:
+    """Last-resort cut on a comma/word boundary."""
     if len(text) <= limit:
         return text
     cut = text[:limit]
@@ -41,6 +59,40 @@ def _trim_description(text: str, limit: int) -> str:
         if space > 0:
             cut = cut[:space]
     return cut.strip(" ,")
+
+
+def _trim_description(text: str, limit: int) -> str:
+    """Fit the description into `limit`, decorative details first.
+
+    The old cut removed from the tail, which dropped environment, light, gaze,
+    shot and style before decorative clothing prose. Mandatory segments (and
+    the first two core segments: ROLE and clothing) are kept; the remaining
+    descriptive segments are dropped from the end until the text fits.
+    """
+    if len(text) <= limit:
+        return text
+    parts = [p.strip() for p in text.split(",") if p.strip()]
+    if len(parts) <= 1:
+        return _char_trim(text, limit)
+
+    protected = [
+        i < 2 or _is_mandatory_segment(part) for i, part in enumerate(parts)
+    ]
+    kept = list(parts)
+    flags = list(protected)
+    while len(", ".join(kept)) > limit:
+        idx = next(
+            (i for i in range(len(kept) - 1, -1, -1) if not flags[i]),
+            None,
+        )
+        if idx is None:
+            break
+        kept.pop(idx)
+        flags.pop(idx)
+    result = ", ".join(kept)
+    if len(result) <= limit:
+        return result
+    return _char_trim(result, limit)
 
 
 def _remove_negative_leaks(description: str) -> str:
@@ -543,6 +595,66 @@ _WORLD_TEMPLATES = {
             "style": "cyberpunk photography",
         },
     ],
+    "modern": [
+        {
+            "clothing": "wearing a dark blazer over a white blouse with a lanyard and tailored trousers",
+            "location": "in a modern glass office lobby",
+            "light": "cool ceiling panels and soft daylight from tall windows",
+            "style": "editorial photography",
+        },
+        {
+            "clothing": "wearing a fitted denim jacket over a cotton shirt and jeans",
+            "location": "on a busy city sidewalk",
+            "light": "overcast daylight from above and warm shop-window glow",
+            "style": "editorial photography",
+        },
+        {
+            "clothing": "wearing a scrub top under a white coat with an ID badge",
+            "location": "in a bright hospital corridor",
+            "light": "cool overhead fluorescent light and daylight from side windows",
+            "style": "editorial photography",
+        },
+    ],
+    "historical": [
+        {
+            "clothing": "wearing a tailored wool coat over a brass-buttoned vest and leather boots",
+            "location": "on a cobblestone street in the early 1900s",
+            "light": "soft overcast daylight from above and warm gaslight from street lamps",
+            "style": "vintage photograph",
+        },
+        {
+            "clothing": "wearing a linen shirt under a leather vest and worn wool trousers",
+            "location": "inside a timber-framed tavern with a stone hearth",
+            "light": "warm firelight from the hearth and dim daylight through leaded windows",
+            "style": "vintage photograph",
+        },
+        {
+            "clothing": "wearing a high-collared dress uniform with brass buttons and a wool cap",
+            "location": "on a steam train platform beside iron railings",
+            "light": "cool morning daylight and steam backlit by the low sun",
+            "style": "vintage photograph",
+        },
+    ],
+    "post-apocalyptic": [
+        {
+            "clothing": "wearing a patched canvas jacket with a rope belt, fingerless gloves and dusty boots",
+            "location": "in a rusted wasteland ruins site",
+            "light": "harsh dust-filtered sunlight from the side and deep shadows",
+            "style": "gritty documentary photography",
+        },
+        {
+            "clothing": "wearing a faded hooded poncho over layered rags and salvaged boots",
+            "location": "inside a derelict concrete bunker",
+            "light": "a single shaft of daylight through a broken ceiling vent",
+            "style": "gritty documentary photography",
+        },
+        {
+            "clothing": "wearing a scavenged leather coat with metal scraps and a canvas satchel",
+            "location": "on an abandoned city street overgrown with dry weeds",
+            "light": "low orange sunlight from the horizon and lingering dust haze",
+            "style": "gritty documentary photography",
+        },
+    ],
 }
 
 
@@ -555,23 +667,30 @@ def rewrite_world_conflict(
     exposure_area: str = "",
     used_outfits: Optional[list[str]] = None,
 ) -> str:
-    """After retries, force role/world coherence deterministically.
+    """Deterministically repair a role/world conflict.
 
-    This is the last-resort repair for a model that keeps mixing a fantasy role
-    with cyberpunk clothing. NAME/ROLE stay authoritative; conflicting clothing,
-    location and light are replaced with a coherent world template. The template
-    is picked from a pool, preferring one whose outfit is not in `used_outfits`.
+    This is a first-pass repair, not a retry-only last resort: it runs on the
+    first answer in both the converter (`process_scene`) and the generator
+    (`_generate_one_scene`) when the model mixes a role/world with another
+    world's clothing/location/light. NAME/ROLE stay authoritative; conflicting
+    clothing, location and light are replaced with a coherent world template
+    (fantasy, cyberpunk, modern, historical, post-apocalyptic). The template is
+    picked from a pool, preferring one whose outfit is not in `used_outfits`.
     """
     import hashlib
 
-    from .rules import infer_world, normalize_world
+    from .rules import check_world_coherence, infer_world, normalize_world
     from .slot_dedup import normalize_slot
 
     world = normalize_world(world)
     variants = _WORLD_TEMPLATES.get(world) or []
     if not variants:
         return positive
-    if infer_world(positive) == world:
+    detected = infer_world(positive)
+    if not detected or detected == world:
+        return positive
+    coherent, _ = check_world_coherence(world, positive)
+    if coherent:
         return positive
 
     used = {normalize_slot(item) for item in (used_outfits or []) if item}
